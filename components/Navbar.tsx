@@ -1,232 +1,245 @@
 'use client'
 
 import React from 'react'
+import Link from 'next/link'
+import { usePathname, useRouter } from 'next/navigation'
 import * as stylex from '@stylexjs/stylex'
+import { colors, fonts } from '@/lib/stylex/tokens.stylex'
+import { Logo } from '@/components/Logo'
+import { Icon, type IconName } from '@/components/Icon'
+import { Button } from '@/components/Button'
+import { useAuth } from '@/components/AuthProvider'
+import { LiveStatus } from '@/components/LiveStatus'
 import type { Profile } from '@/lib/supabase/scheme'
 
+const MOBILE = '@media (max-width: 720px)'
+
+const ROLE_LABELS: Record<Profile['role'], string> = {
+  admin: 'Admin',
+  committee: 'Panitia',
+  participant: 'Peserta',
+}
+
+const PARTICIPANT_LINKS: { href: string; label: string; icon: IconName }[] = [
+  { href: '/dashboard', label: 'Dashboard', icon: 'space_dashboard' },
+  { href: '/tim', label: 'Tim', icon: 'groups' },
+  { href: '/jadwal', label: 'Jadwal', icon: 'calendar_month' },
+  { href: '/sertifikat', label: 'Sertifikat', icon: 'workspace_premium' },
+]
+
+const STAFF_LINKS: { href: string; label: string; icon: IconName }[] = [
+  { href: '/admin', label: 'Ringkasan', icon: 'space_dashboard' },
+  { href: '/admin/peserta', label: 'Peserta', icon: 'groups' },
+  { href: '/admin/path', label: 'Path', icon: 'route' },
+  { href: '/admin/jadwal', label: 'Jadwal', icon: 'calendar_month' },
+  { href: '/admin/review', label: 'Review', icon: 'rate_review' },
+]
+
 const styles = stylex.create({
-  navWrapper: {
+  header: {
     position: 'sticky',
     top: 0,
     zIndex: 50,
-    width: '100%',
-    backgroundColor: 'rgba(7, 15, 43, 0.85)',
-    backdropFilter: 'blur(12px)',
+    backgroundColor: colors.bg,
     borderBottomWidth: 1,
     borderBottomStyle: 'solid',
-    borderBottomColor: 'rgba(255, 255, 255, 0.08)',
+    borderBottomColor: colors.line,
+    '@media print': {
+      display: 'none',
+    },
   },
-  navContainer: {
-    maxWidth: 1200,
+  inner: {
+    maxWidth: 1160,
     marginInline: 'auto',
-    paddingInline: 24,
-    height: 68,
+    paddingInline: { default: 24, [MOBILE]: 16 },
+    height: 64,
     display: 'flex',
     alignItems: 'center',
-    justifyContent: 'space-between',
+    gap: 16,
   },
-  brandGroup: {
+  brand: {
     display: 'flex',
     alignItems: 'center',
     gap: 12,
-    textDecoration: 'none',
-    cursor: 'pointer',
+    marginRight: 'auto',
+    flexShrink: 0,
   },
-  logoBadge: {
-    width: 38,
-    height: 38,
-    borderRadius: 8,
-    backgroundColor: '#008DDA',
-    display: 'flex',
-    alignItems: 'center',
-    justifyContent: 'center',
-    color: '#ffffff',
-    fontWeight: 800,
-    fontSize: 16,
-    letterSpacing: '-0.02em',
-    boxShadow: '0 4px 14px rgba(0, 141, 218, 0.35)',
-  },
-  brandTextWrapper: {
+  brandText: {
     display: 'flex',
     flexDirection: 'column',
+    gap: 2,
   },
   brandTitle: {
-    fontSize: 15,
+    fontFamily: fonts.mono,
+    fontSize: 14,
     fontWeight: 700,
-    color: '#ffffff',
+    color: colors.text,
     letterSpacing: '-0.02em',
-    lineHeight: 1.2,
   },
-  brandSubtitle: {
-    fontSize: 11,
-    fontWeight: 500,
-    color: '#94A3B8',
-    letterSpacing: '0.02em',
+  brandSub: {
+    display: { default: 'block', [MOBILE]: 'none' },
+    fontSize: 12,
+    color: colors.textMuted,
   },
-  navLinks: {
+  subnav: {
+    borderTopWidth: 1,
+    borderTopStyle: 'solid',
+    borderTopColor: colors.line,
+  },
+  subnavInner: {
+    maxWidth: 1160,
+    marginInline: 'auto',
+    paddingInline: { default: 20, [MOBILE]: 12 },
     display: 'flex',
-    alignItems: 'center',
-    gap: 28,
+    gap: 4,
+    overflowX: 'auto',
+    scrollbarWidth: 'none',
   },
   navLink: {
+    display: 'inline-flex',
+    alignItems: 'center',
+    gap: 8,
+    height: 44,
+    paddingInline: 12,
+    borderBottomWidth: 2,
+    borderBottomStyle: 'solid',
+    borderBottomColor: 'transparent',
+    fontFamily: fonts.mono,
     fontSize: 13,
-    fontWeight: 500,
-    color: '#94A3B8',
-    backgroundColor: 'transparent',
-    borderWidth: 0,
-    cursor: 'pointer',
-    paddingInline: 4,
-    paddingBlock: 6,
-    transition: 'color 0.2s ease',
-    ':hover': {
-      color: '#FFFFFF',
+    whiteSpace: 'nowrap',
+    color: {
+      default: colors.textMuted,
+      ':hover': colors.text,
     },
   },
   navLinkActive: {
-    color: '#008DDA',
-    fontWeight: 600,
+    color: colors.text,
+    borderBottomColor: colors.brand,
   },
-  actionsGroup: {
+  user: {
     display: 'flex',
     alignItems: 'center',
-    gap: 12,
+    gap: 10,
   },
-  userBadge: {
-    fontSize: 11,
-    fontWeight: 600,
-    paddingInline: 8,
-    paddingBlock: 4,
-    borderRadius: 6,
-    backgroundColor: 'rgba(0, 141, 218, 0.15)',
-    color: '#008DDA',
-    borderWidth: 1,
-    borderStyle: 'solid',
-    borderColor: 'rgba(0, 141, 218, 0.3)',
-    textTransform: 'uppercase',
-    letterSpacing: '0.05em',
+  avatar: {
+    width: 32,
+    height: 32,
+    borderRadius: '50%',
+    display: 'grid',
+    placeItems: 'center',
+    backgroundColor: colors.brandSoft,
+    color: colors.brandHover,
+    fontFamily: fonts.mono,
+    fontSize: 12,
+    fontWeight: 700,
+    flexShrink: 0,
   },
-  btnPrimary: {
-    height: 38,
-    paddingInline: 18,
-    borderRadius: 8,
-    backgroundColor: '#008DDA',
-    color: '#ffffff',
-    fontSize: 13,
-    fontWeight: 600,
-    borderWidth: 0,
-    cursor: 'pointer',
-    display: 'flex',
-    alignItems: 'center',
-    gap: 6,
-    transition: 'transform 0.15s ease, background-color 0.2s ease, box-shadow 0.2s ease',
-    boxShadow: '0 2px 8px rgba(0, 141, 218, 0.25)',
-    ':hover': {
-      backgroundColor: '#0077BA',
-      transform: 'translateY(-1px)',
-    },
-    ':active': {
-      transform: 'scale(0.98)',
-    },
+  userText: {
+    display: { default: 'flex', [MOBILE]: 'none' },
+    flexDirection: 'column',
+    gap: 2,
+    maxWidth: 180,
   },
-  btnSecondary: {
-    height: 38,
-    paddingInline: 14,
-    borderRadius: 8,
-    backgroundColor: 'rgba(255, 255, 255, 0.05)',
-    color: '#E0E7FF',
+  userName: {
     fontSize: 13,
     fontWeight: 500,
-    borderWidth: 1,
-    borderStyle: 'solid',
-    borderColor: 'rgba(255, 255, 255, 0.12)',
-    cursor: 'pointer',
-    transition: 'background-color 0.2s ease, border-color 0.2s ease',
-    ':hover': {
-      backgroundColor: 'rgba(255, 255, 255, 0.1)',
-      borderColor: 'rgba(255, 255, 255, 0.25)',
-    },
+    color: colors.text,
+    overflow: 'hidden',
+    textOverflow: 'ellipsis',
+    whiteSpace: 'nowrap',
+  },
+  userRole: {
+    fontFamily: fonts.mono,
+    fontSize: 11,
+    color: colors.textMuted,
   },
 })
 
-interface NavbarProps {
-  user?: Profile | null
-  currentPage: 'landing' | 'login' | 'dashboard'
-  onNavigate: (page: 'landing' | 'login' | 'dashboard') => void
-  onSignOut?: () => void
+function initials(name: string) {
+  return name
+    .split(/\s+/)
+    .filter(Boolean)
+    .slice(0, 2)
+    .map((part) => part[0]?.toUpperCase())
+    .join('')
 }
 
-export function Navbar({ user, currentPage, onNavigate, onSignOut }: NavbarProps) {
+function isActive(pathname: string, href: string) {
+  if (href === '/admin' || href === '/dashboard') return pathname === href
+  return pathname === href || pathname.startsWith(`${href}/`)
+}
+
+export function Navbar() {
+  const { profile, isStaff, signOut } = useAuth()
+  const pathname = usePathname()
+  const router = useRouter()
+
+  const links = !profile || profile.must_change_password ? [] : isStaff ? STAFF_LINKS : PARTICIPANT_LINKS
+
+  async function handleSignOut() {
+    await signOut()
+    router.replace('/')
+  }
+
   return (
-    <header {...stylex.props(styles.navWrapper)}>
-      <div {...stylex.props(styles.navContainer)}>
-        {/* Brand */}
-        <div {...stylex.props(styles.brandGroup)} onClick={() => onNavigate('landing')}>
-          <div {...stylex.props(styles.logoBadge)}>TR</div>
-          <div {...stylex.props(styles.brandTextWrapper)}>
-            <span {...stylex.props(styles.brandTitle)}>HMPS TRPL</span>
-            <span {...stylex.props(styles.brandSubtitle)}>Politeknik Negeri Medan</span>
-          </div>
-        </div>
+    <header {...stylex.props(styles.header)}>
+      <div {...stylex.props(styles.inner)}>
+        <Link href="/" {...stylex.props(styles.brand)}>
+          <Logo size={36} priority />
+          <span {...stylex.props(styles.brandText)}>
+            <span {...stylex.props(styles.brandTitle)}>TRPL Coding Camp</span>
+            <span {...stylex.props(styles.brandSub)}>HMPS TRPL · Politeknik Negeri Medan</span>
+          </span>
+        </Link>
 
-        {/* Links */}
-        <nav {...stylex.props(styles.navLinks)}>
-          <button
-            type="button"
-            {...stylex.props(
-              styles.navLink,
-              currentPage === 'landing' && styles.navLinkActive
-            )}
-            onClick={() => onNavigate('landing')}
-          >
-            Seminar & Showcase
-          </button>
-          {user && (
-            <button
-              type="button"
-              {...stylex.props(
-                styles.navLink,
-                currentPage === 'dashboard' && styles.navLinkActive
-              )}
-              onClick={() => onNavigate('dashboard')}
-            >
-              Dashboard
-            </button>
-          )}
-        </nav>
-
-        {/* Action Buttons */}
-        <div {...stylex.props(styles.actionsGroup)}>
-          {user ? (
-            <>
-              <span {...stylex.props(styles.userBadge)}>{user.role}</span>
-              <button
-                type="button"
-                {...stylex.props(styles.btnPrimary)}
-                onClick={() => onNavigate('dashboard')}
-              >
-                Buka Dashboard
-              </button>
-              {onSignOut && (
-                <button
-                  type="button"
-                  {...stylex.props(styles.btnSecondary)}
-                  onClick={onSignOut}
-                >
-                  Keluar
-                </button>
-              )}
-            </>
-          ) : (
-            <button
-              type="button"
-              {...stylex.props(styles.btnPrimary)}
-              onClick={() => onNavigate('login')}
-            >
-              Masuk / Daftar
-            </button>
-          )}
-        </div>
+        {profile ? (
+          <>
+            <LiveStatus />
+            <div {...stylex.props(styles.user)}>
+              <span {...stylex.props(styles.avatar)} aria-hidden="true">
+                {initials(profile.full_name)}
+              </span>
+              <span {...stylex.props(styles.userText)}>
+                <span {...stylex.props(styles.userName)}>{profile.full_name}</span>
+                <span {...stylex.props(styles.userRole)}>
+                  {ROLE_LABELS[profile.role]}
+                  {profile.nim ? ` · ${profile.nim}` : ''}
+                </span>
+              </span>
+            </div>
+            <Button variant="ghost" size="sm" onClick={handleSignOut} aria-label="Keluar" title="Keluar">
+              <Icon name="logout" size={18} />
+            </Button>
+          </>
+        ) : (
+          pathname !== '/masuk' && (
+            <Button size="sm" icon="login" href="/masuk">
+              Masuk
+            </Button>
+          )
+        )}
       </div>
+
+      {links.length > 0 && (
+        <nav {...stylex.props(styles.subnav)} aria-label="Navigasi utama">
+          <div {...stylex.props(styles.subnavInner)}>
+            {links.map((link) => {
+              const active = isActive(pathname, link.href)
+              return (
+                <Link
+                  key={link.href}
+                  href={link.href}
+                  aria-current={active ? 'page' : undefined}
+                  {...stylex.props(styles.navLink, active && styles.navLinkActive)}
+                >
+                  <Icon name={link.icon} size={18} />
+                  {link.label}
+                </Link>
+              )
+            })}
+          </div>
+        </nav>
+      )}
     </header>
   )
 }

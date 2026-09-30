@@ -3,38 +3,45 @@
 
 @stylex;
 
-:root {
-  --color-bg-primary: #070f2b;
-  --color-bg-surface: #0b192c;
-  --color-bg-surface-elevated: #1e3e62;
-  --color-accent-primary: #008dda;
-  --color-accent-hover: #0077ba;
-  --color-border-subtle: rgba(255, 255, 255, 0.08);
-  --color-border-focus: rgba(0, 141, 218, 0.5);
-  --color-text-primary: #ffffff;
-  --color-text-secondary: #94a3b8;
-  --color-text-muted: #64748b;
-  --color-badge-success: #10b981;
-  --color-badge-warning: #f59e0b;
-  --color-badge-danger: #ef4444;
+/* Resets live in a layer so StyleX's layered rules (margin/padding etc.) win over them. */
+@layer reset {
+  * {
+    box-sizing: border-box;
+    margin: 0;
+    padding: 0;
+  }
+
+  a {
+    color: inherit;
+    text-decoration: none;
+  }
+
+  button, input, select, textarea {
+    font: inherit;
+  }
 }
 
-* {
-  box-sizing: border-box;
-  margin: 0;
-  padding: 0;
+html {
+  color-scheme: dark;
+  scroll-behavior: smooth;
+  scroll-padding-top: 80px;
 }
 
 html, body {
   min-height: 100%;
-  background-color: var(--color-bg-primary);
-  color: var(--color-text-primary);
+  background-color: #0e0d18;
+  color: #edebf7;
   font-family: var(--font-geist-sans), system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
 }
 
-a {
-  color: inherit;
-  text-decoration: none;
+::selection {
+  background-color: rgba(117, 99, 194, 0.45);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html {
+    scroll-behavior: auto;
+  }
 }

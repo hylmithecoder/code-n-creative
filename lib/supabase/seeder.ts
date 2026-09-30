@@ -201,6 +201,11 @@ async function runSeeder() {
 
     if (createEventError) {
       console.warn(`⚠️  Could not insert event: ${createEventError.message}`)
+      if (!process.env.SUPABASE_SERVICE_ROLE_KEY) {
+        console.log(
+          '👉 Tip: Without SUPABASE_SERVICE_ROLE_KEY, run `supabase/seed.sql` in the Supabase SQL Editor to confirm emails, grant admin role, and insert the event.'
+        )
+      }
     } else {
       console.log(`✅ Seeded event: "${newEvent.title}"`)
     }

@@ -1,0 +1,264 @@
+'use client'
+
+import React from 'react'
+import Link from 'next/link'
+import * as stylex from '@stylexjs/stylex'
+import { colors, fonts, radii } from '@/lib/stylex/tokens.stylex'
+import { Badge, SubmissionBadge } from '@/components/Badge'
+import { Icon } from '@/components/Icon'
+import { Page, PageHeader } from '@/components/Page'
+import { RequireAuth } from '@/components/RequireAuth'
+import { EmptyState, ErrorState, LoadingState } from '@/components/States'
+import { useLive } from '@/lib/hooks/useLive'
+import { realtime } from '@/lib/realtime/client'
+import { formatDateTime, isPastDue } from '@/lib/camp'
+import type { Profile } from '@/lib/supabase/scheme'
+
+const styles = stylex.create({
+  list: {
+    listStyle: 'none',
+    display: 'flex',
+    flexDirection: 'column',
+    gap: 16,
+  },
+  session: {
+    display: 'grid',
+    gridTemplateColumns: { default: '160px minmax(0, 1fr)', '@media (max-width: 720px)': '1fr' },
+    backgroundColor: colors.surface,
+    borderWidth: 1,
+    borderStyle: 'solid',
+    borderColor: colors.line,
+    borderRadius: radii.lg,
+    overflow: 'hidden',
+  },
+  past: {
+    opacity: 0.7,
+  },
+  when: {
+    display: 'flex',
+    flexDirection: { default: 'column', '@media (max-width: 720px)': 'row' },
+    alignItems: { default: 'flex-start', '@media (max-width: 720px)': 'baseline' },
+    gap: { default: 2, '@media (max-width: 720px)': 8 },
+    padding: 20,
+    backgroundColor: colors.bg,
+    borderRightWidth: { default: 1, '@media (max-width: 720px)': 0 },
+    borderBottomWidth: { default: 0, '@media (max-width: 720px)': 1 },
+    borderStyle: 'solid',
+    borderColor: colors.line,
+  },
+  day: {
+    fontFamily: fonts.mono,
+    fontSize: 28,
+    fontWeight: 700,
+    lineHeight: 1,
+    color: colors.text,
+  },
+  month: {
+    fontFamily: fonts.mono,
+    fontSize: 13,
+    color: colors.sky,
+  },
+  time: {
+    marginTop: { default: 8, '@media (max-width: 720px)': 0 },
+    fontFamily: fonts.mono,
+    fontSize: 12,
+    color: colors.textMuted,
+  },
+  body: {
+    display: 'flex',
+    flexDirection: 'column',
+    gap: 10,
+    padding: 20,
+    minWidth: 0,
+  },
+  titleRow: {
+    display: 'flex',
+    alignItems: 'center',
+    gap: 10,
+    flexWrap: 'wrap',
+  },
+  title: {
+    fontSize: 17,
+    fontWeight: 600,
+    color: colors.text,
+  },
+  desc: {
+    fontSize: 14,
+    lineHeight: 1.55,
+    color: colors.textDim,
+    whiteSpace: 'pre-line',
+  },
+  location: {
+    display: 'flex',
+    alignItems: 'center',
+    gap: 6,
+    fontSize: 13,
+    color: colors.textMuted,
+  },
+  exercises: {
+    listStyle: 'none',
+    marginTop: 6,
+    borderWidth: 1,
+    borderStyle: 'solid',
+    borderColor: colors.line,
+    borderRadius: radii.md,
+    overflow: 'hidden',
+  },
+  exercise: {
+    display: 'flex',
+    alignItems: 'center',
+    gap: 12,
+    paddingInline: 14,
+    paddingBlock: 12,
+    borderTopWidth: 1,
+    borderTopStyle: 'solid',
+    borderTopColor: colors.line,
+    backgroundColor: {
+      default: 'transparent',
+      ':hover': colors.surfaceRaised,
+    },
+  },
+  exerciseFirst: {
+    borderTopWidth: 0,
+  },
+  exerciseIcon: {
+    color: colors.sky,
+  },
+  exerciseInfo: {
+    flex: 1,
+    minWidth: 0,
+    display: 'flex',
+    flexDirection: 'column',
+    gap: 2,
+  },
+  exerciseTitle: {
+    fontSize: 14,
+    fontWeight: 500,
+    color: colors.text,
+  },
+  exerciseMeta: {
+    fontFamily: fonts.mono,
+    fontSize: 12,
+    color: colors.textMuted,
+  },
+  chevron: {
+    color: colors.textMuted,
+  },
+})
+
+function Schedule({ profile, isStaff }: { profile: Profile; isStaff: boolean }) {
+  const state = useLive(
+    async () => {
+      const [sessions, paths, submissions] = await Promise.all([
+        realtime.request('sessions.list', { scope: isStaff ? 'all' : 'mine' }),
+        realtime.request('paths.list', { activeOnly: false }),
+        realtime.request('submissions.mine'),
+      ])
+      return {
+        sessions,
+        submissions: new Map(submissions.map((s) => [s.exercise_id, s])),
+        pathTitles: new Map(paths.map((p) => [p.id, p.title])),
+      }
+    },
+    ['camp_sessions', 'exercises', 'learning_paths', 'path_enrollments', 'submissions'],
+    [profile.id, isStaff]
+  )
+
+  if (state.loading) return <LoadingState />
+  if (state.error || !state.data) return <Page><ErrorState message={state.error ?? 'Gagal memuat jadwal.'} /></Page>
+
+  const { sessions, submissions, pathTitles } = state.data
+  const now = new Date().toISOString()
+
+  return (
+    <Page>
+      <PageHeader
+        kicker="jadwal"
+        title="Jadwal & latihan"
+        description="Jadwal untuk path yang kamu ikuti, ditambah sesi umum untuk semua peserta."
+      />
+
+      {sessions.length === 0 ? (
+        <EmptyState
+          icon="calendar_month"
+          title="Belum ada jadwal"
+          description="Ikuti learning path di dashboard, atau tunggu panitia mengumumkan jadwal."
+        />
+      ) : (
+        <ol {...stylex.props(styles.list)}>
+          {sessions.map((s) => {
+            const date = new Date(s.starts_at)
+            const isPast = (s.ends_at ?? s.starts_at) < now
+            return (
+              <li key={s.id} {...stylex.props(styles.session, isPast && styles.past)}>
+                <div {...stylex.props(styles.when)}>
+                  <span {...stylex.props(styles.day)}>{date.getDate()}</span>
+                  <span {...stylex.props(styles.month)}>
+                    {date.toLocaleDateString('id-ID', { month: 'short', year: 'numeric' })}
+                  </span>
+                  <span {...stylex.props(styles.time)}>
+                    {date.toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' })}
+                    {s.ends_at &&
+                      `–${new Date(s.ends_at).toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' })}`}
+                  </span>
+                </div>
+
+                <div {...stylex.props(styles.body)}>
+                  <div {...stylex.props(styles.titleRow)}>
+                    <h2 {...stylex.props(styles.title)}>{s.title}</h2>
+                    <Badge tone={s.path_id ? 'brand' : 'neutral'}>
+                      {s.path_id ? pathTitles.get(s.path_id) ?? 'Path' : 'Semua path'}
+                    </Badge>
+                  </div>
+                  {s.description && <p {...stylex.props(styles.desc)}>{s.description}</p>}
+                  {s.location && (
+                    <span {...stylex.props(styles.location)}>
+                      <Icon name="location_on" size={16} />
+                      {s.location}
+                    </span>
+                  )}
+
+                  {s.exercises.length > 0 && (
+                    <ul {...stylex.props(styles.exercises)}>
+                      {s.exercises.map((e, i) => (
+                        <li key={e.id}>
+                          <Link
+                            href={`/latihan/${e.id}`}
+                            {...stylex.props(styles.exercise, i === 0 && styles.exerciseFirst)}
+                          >
+                            <Icon
+                              name={e.exercise_type === 'quiz' ? 'quiz' : 'assignment'}
+                              size={20}
+                              xstyle={styles.exerciseIcon}
+                            />
+                            <span {...stylex.props(styles.exerciseInfo)}>
+                              <span {...stylex.props(styles.exerciseTitle)}>{e.title}</span>
+                              <span {...stylex.props(styles.exerciseMeta)}>
+                                {e.exercise_type === 'quiz' ? 'kuis' : 'tugas'}
+                                {e.due_at && ` · ${isPastDue(e) ? 'ditutup' : 'tenggat'} ${formatDateTime(e.due_at)}`}
+                              </span>
+                            </span>
+                            <SubmissionBadge status={submissions.get(e.id)?.status} />
+                            <Icon name="chevron_right" size={18} xstyle={styles.chevron} />
+                          </Link>
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                </div>
+              </li>
+            )
+          })}
+        </ol>
+      )}
+    </Page>
+  )
+}
+
+export default function ScheduleRoute() {
+  return (
+    <RequireAuth>
+      {(profile) => <Schedule profile={profile} isStaff={profile.role !== 'participant'} />}
+    </RequireAuth>
+  )
+}

@@ -16,6 +16,7 @@ export interface Profile {
   institution: string
   phone?: string | null
   avatar_url?: string | null
+  must_change_password: boolean
   created_at: string
   updated_at: string
 }
@@ -140,10 +141,116 @@ export const PROJECT_CATEGORIES: { label: string; value: ProjectCategory }[] = [
 
 export const PROJECT_STATUS_LABELS: Record<ProjectStatus, { label: string; color: string }> = {
   draft: { label: 'Draft', color: 'bg-zinc-500' },
-  submitted: { label: 'Submitted (Menunggu Review)', color: 'bg-blue-500' },
+  submitted: { label: 'Menunggu Review', color: 'bg-blue-500' },
   in_review: { label: 'Sedang Direview', color: 'bg-amber-500' },
   revision_required: { label: 'Perlu Revisi', color: 'bg-orange-500' },
-  accepted: { label: 'Diterima untuk Seminar', color: 'bg-emerald-500' },
+  accepted: { label: 'Diterima', color: 'bg-emerald-500' },
   rejected: { label: 'Ditolak', color: 'bg-rose-500' },
-  completed: { label: 'Selesai Dipresentasikan', color: 'bg-purple-500' },
+  completed: { label: 'Selesai', color: 'bg-purple-500' },
+}
+
+// ==============================================================================
+// Coding Camp
+// ==============================================================================
+
+export const TEAM_MAX_MEMBERS = 5
+
+export interface LearningPath {
+  id: string
+  title: string
+  slug: string
+  description: string
+  min_exercises_for_certificate: number
+  is_active: boolean
+  created_at: string
+}
+
+export interface Team {
+  id: string
+  name: string
+  description: string
+  leader_id: string
+  is_open: boolean
+  created_at: string
+}
+
+export interface TeamMembership {
+  team_id: string
+  user_id: string
+  joined_at: string
+}
+
+export interface CampSession {
+  id: string
+  title: string
+  description: string
+  path_id: string | null
+  starts_at: string
+  ends_at: string | null
+  location: string
+  created_at: string
+}
+
+export type ExerciseType = 'submission' | 'quiz'
+
+export interface Exercise {
+  id: string
+  session_id: string
+  title: string
+  instructions: string
+  exercise_type: ExerciseType
+  pass_score: number
+  due_at: string | null
+  is_published: boolean
+  created_at: string
+}
+
+export interface QuizQuestion {
+  id: string
+  exercise_id: string
+  position: number
+  prompt: string
+  options: string[]
+}
+
+export type SubmissionStatus = 'submitted' | 'approved' | 'revision' | 'rejected'
+
+export interface Submission {
+  id: string
+  exercise_id: string
+  user_id: string
+  content: string | null
+  link_url: string | null
+  answers: Record<string, number> | null
+  score: number | null
+  status: SubmissionStatus
+  feedback: string | null
+  reviewed_by: string | null
+  reviewed_at: string | null
+  submitted_at: string
+}
+
+export interface PathProgress {
+  path_id: string
+  path_title: string
+  min_required: number
+  total_exercises: number
+  approved_count: number
+  certificate_id: string | null
+}
+
+export interface Certificate {
+  id: string
+  certificate_no: string
+  user_id: string
+  path_id: string
+  approved_count: number
+  issued_at: string
+}
+
+export const SUBMISSION_STATUS_LABELS: Record<SubmissionStatus, string> = {
+  submitted: 'Menunggu review',
+  approved: 'Lulus',
+  revision: 'Perlu revisi',
+  rejected: 'Belum lulus',
 }
