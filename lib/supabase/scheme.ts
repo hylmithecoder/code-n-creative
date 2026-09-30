@@ -16,6 +16,7 @@ export interface Profile {
   institution: string
   phone?: string | null
   avatar_url?: string | null
+  github_url?: string | null
   must_change_password: boolean
   created_at: string
   updated_at: string
@@ -170,7 +171,16 @@ export interface Team {
   name: string
   description: string
   leader_id: string
+  image_url?: string | null
   is_open: boolean
+  created_at: string
+}
+
+export interface TeamMessage {
+  id: string
+  team_id: string
+  sender_id: string
+  message: string
   created_at: string
 }
 

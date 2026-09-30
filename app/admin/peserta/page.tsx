@@ -16,6 +16,7 @@ import { errorMessage } from '@/lib/hooks/useAsync'
 import { useLive } from '@/lib/hooks/useLive'
 import { realtime } from '@/lib/realtime/client'
 import { parseRegistrationData } from '@/lib/import'
+import { GitHubIcon } from '@/components/GitHubIcon'
 import { importParticipants, type ImportResult, type ImportRow } from '@/app/admin/actions'
 
 const styles = stylex.create({
@@ -207,7 +208,22 @@ function Participants() {
           <Table head={['Nama', 'NIM', 'Institusi', 'Tim', 'Path', 'Lulus', 'Status']}>
             {rows.map((p) => (
               <tr key={p.id}>
-                <Td strong>{p.full_name}</Td>
+                <Td strong>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                    <span>{p.full_name}</span>
+                    {p.github_url && (
+                      <a
+                        href={p.github_url.startsWith('http') ? p.github_url : `https://github.com/${p.github_url.replace(/^@/, '')}`}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        style={{ color: '#60a5fa', display: 'inline-flex', alignItems: 'center' }}
+                        title={`GitHub: ${p.github_url}`}
+                      >
+                        <GitHubIcon size={13} />
+                      </a>
+                    )}
+                  </div>
+                </Td>
                 <Td mono>{p.nim ?? '—'}</Td>
                 <Td>{p.institution}</Td>
                 <Td>{p.team ?? <Badge>Belum ada</Badge>}</Td>

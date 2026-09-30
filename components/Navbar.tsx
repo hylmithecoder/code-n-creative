@@ -1,15 +1,17 @@
 'use client'
 
-import React from 'react'
+import React, { useState } from 'react'
 import Link from 'next/link'
 import { usePathname, useRouter } from 'next/navigation'
 import * as stylex from '@stylexjs/stylex'
-import { colors, fonts } from '@/lib/stylex/tokens.stylex'
+import { colors, fonts, radii } from '@/lib/stylex/tokens.stylex'
 import { Logo } from '@/components/Logo'
 import { Icon, type IconName } from '@/components/Icon'
 import { Button } from '@/components/Button'
 import { useAuth } from '@/components/AuthProvider'
 import { LiveStatus } from '@/components/LiveStatus'
+import { ProfileModal } from '@/components/ProfileModal'
+import { GitHubIcon } from '@/components/GitHubIcon'
 import type { Profile } from '@/lib/supabase/scheme'
 
 const MOBILE = '@media (max-width: 720px)'
@@ -119,7 +121,22 @@ const styles = stylex.create({
   user: {
     display: 'flex',
     alignItems: 'center',
+    gap: 8,
+  },
+  userButton: {
+    display: 'flex',
+    alignItems: 'center',
     gap: 10,
+    background: 'none',
+    border: 'none',
+    padding: '4px 8px',
+    borderRadius: radii.md,
+    cursor: 'pointer',
+    textAlign: 'left',
+    transition: 'background-color 120ms ease',
+    ':hover': {
+      backgroundColor: colors.surfaceRaised,
+    },
   },
   avatar: {
     width: 32,
@@ -140,6 +157,11 @@ const styles = stylex.create({
     gap: 2,
     maxWidth: 180,
   },
+  userNameRow: {
+    display: 'flex',
+    alignItems: 'center',
+    gap: 6,
+  },
   userName: {
     fontSize: 13,
     fontWeight: 500,
@@ -152,6 +174,14 @@ const styles = stylex.create({
     fontFamily: fonts.mono,
     fontSize: 11,
     color: colors.textMuted,
+  },
+  githubLink: {
+    display: 'inline-flex',
+    alignItems: 'center',
+    color: colors.textMuted,
+    ':hover': {
+      color: colors.text,
+    },
   },
 })
 
@@ -173,6 +203,7 @@ export function Navbar() {
   const { profile, isStaff, signOut } = useAuth()
   const pathname = usePathname()
   const router = useRouter()
+  const [profileModalOpen, setProfileModalOpen] = useState(false)
 
   const links = !profile || profile.must_change_password ? [] : isStaff ? STAFF_LINKS : PARTICIPANT_LINKS
 
@@ -182,6 +213,7 @@ export function Navbar() {
   }
 
   return (
+    <>
     <header {...stylex.props(styles.header)}>
       <div {...stylex.props(styles.inner)}>
         <Link href="/" {...stylex.props(styles.brand)}>
@@ -196,16 +228,34 @@ export function Navbar() {
           <>
             <LiveStatus />
             <div {...stylex.props(styles.user)}>
-              <span {...stylex.props(styles.avatar)} aria-hidden="true">
-                {initials(profile.full_name)}
-              </span>
-              <span {...stylex.props(styles.userText)}>
-                <span {...stylex.props(styles.userName)}>{profile.full_name}</span>
-                <span {...stylex.props(styles.userRole)}>
-                  {ROLE_LABELS[profile.role]}
-                  {profile.nim ? ` · ${profile.nim}` : ''}
+              <button
+                type="button"
+                onClick={() => setProfileModalOpen(true)}
+                {...stylex.props(styles.userButton)}
+                title="Klik untuk edit profil & GitHub"
+              >
+                <span {...stylex.props(styles.avatar)} aria-hidden="true">
+                  {initials(profile.full_name)}
                 </span>
-              </span>
+                <span {...stylex.props(styles.userText)}>
+                  <span {...stylex.props(styles.userNameRow)}>
+                    <span {...stylex.props(styles.userName)}>{profile.full_name}</span>
+                    {profile.github_url && (
+                      <span
+                        {...stylex.props(styles.githubLink)}
+                        title={`GitHub: ${profile.github_url}`}
+                        aria-label="GitHub profile"
+                      >
+                        <GitHubIcon size={14} />
+                      </span>
+                    )}
+                  </span>
+                  <span {...stylex.props(styles.userRole)}>
+                    {ROLE_LABELS[profile.role]}
+                    {profile.nim ? ` · ${profile.nim}` : ''}
+                  </span>
+                </span>
+              </button>
             </div>
             <Button variant="ghost" size="sm" onClick={handleSignOut} aria-label="Keluar" title="Keluar">
               <Icon name="logout" size={18} />
@@ -241,5 +291,13 @@ export function Navbar() {
         </nav>
       )}
     </header>
+    {profile && (
+      <ProfileModal
+        open={profileModalOpen}
+        profile={profile}
+        onClose={() => setProfileModalOpen(false)}
+      />
+    )}
+    </>
   )
 }

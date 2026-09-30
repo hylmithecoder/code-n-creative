@@ -21,6 +21,7 @@ const LIVE_TABLES = new Set<LiveTable>([
   'quiz_questions',
   'submissions',
   'certificates',
+  'team_messages',
 ])
 
 interface Session {

@@ -14,6 +14,7 @@ import type {
   ParticipantRow,
   ReviewItem,
   SessionWithExercises,
+  TeamMessageItem,
   TeamWithMembers,
 } from '@/lib/realtime/protocol'
 import type {
@@ -57,7 +58,7 @@ function requireStaff(ctx: OpContext) {
 async function listTeams(supabase: SupabaseClient): Promise<TeamWithMembers[]> {
   const [teams, members] = await Promise.all([
     supabase.from('teams').select('*').order('created_at'),
-    supabase.from('team_members').select('team_id, joined_at, profile:profiles(id, full_name, nim, institution)'),
+    supabase.from('team_members').select('team_id, joined_at, profile:profiles(id, full_name, nim, institution, avatar_url, github_url)'),
   ])
   const rows = unwrap<{ team_id: string; joined_at: string; profile: MemberProfile }[]>(members)
   return unwrap<Team[]>(teams).map((team) => ({
@@ -79,6 +80,27 @@ export const handlers: Handlers = {
   // ---- reads -----------------------------------------------------------
 
   'teams.list': (ctx) => listTeams(ctx.supabase),
+
+  'team.messages.list': async (ctx, { teamId }) => {
+    if (!ctx.isStaff) {
+      const { data: member } = await ctx.supabase
+        .from('team_members')
+        .select('team_id')
+        .eq('team_id', teamId)
+        .eq('user_id', ctx.userId)
+        .maybeSingle()
+      if (!member) throw new OpError('Hanya anggota tim yang dapat mengakses pesan tim.')
+    }
+
+    const { data, error } = await ctx.supabase
+      .from('team_messages')
+      .select('id, team_id, sender_id, message, created_at, sender:profiles!team_messages_sender_id_fkey(id, full_name, nim, institution, avatar_url, github_url)')
+      .eq('team_id', teamId)
+      .order('created_at', { ascending: true })
+
+    if (error) throw new OpError(error.message)
+    return (data ?? []) as unknown as TeamMessageItem[]
+  },
 
   'paths.list': async (ctx, { activeOnly }) => {
     let query = ctx.supabase.from('learning_paths').select('*').order('title')
@@ -191,11 +213,68 @@ export const handlers: Handlers = {
 
   // ---- writes ----------------------------------------------------------
 
-  'team.create': async (ctx, { name, description }) => {
-    const id = unwrap<string>(await ctx.supabase.rpc('create_team', { p_name: name, p_description: description }))
+  'team.create': async (ctx, { name, description, imageUrl }) => {
+    const id = unwrap<string>(
+      await ctx.supabase.rpc('create_team', {
+        p_name: name,
+        p_description: description,
+        p_image_url: imageUrl ?? null,
+      })
+    )
     ctx.changed('teams')
     ctx.changed('team_members')
     return id
+  },
+
+  'team.setImage': async (ctx, { imageUrl }) => {
+    done(await ctx.supabase.rpc('set_team_image', { p_image_url: imageUrl }))
+    ctx.changed('teams')
+    return null
+  },
+
+  'team.message.send': async (ctx, { teamId, message }) => {
+    const text = message.trim()
+    if (!text) throw new OpError('Pesan tidak boleh kosong.')
+    if (text.length > 2000) throw new OpError('Pesan maksimal 2000 karakter.')
+
+    const { data: member } = await ctx.supabase
+      .from('team_members')
+      .select('team_id')
+      .eq('team_id', teamId)
+      .eq('user_id', ctx.userId)
+      .maybeSingle()
+    if (!member) throw new OpError('Hanya anggota tim yang dapat mengirim pesan.')
+
+    const { data, error } = await ctx.supabase
+      .from('team_messages')
+      .insert({
+        team_id: teamId,
+        sender_id: ctx.userId,
+        message: text,
+      })
+      .select('id, team_id, sender_id, message, created_at, sender:profiles!team_messages_sender_id_fkey(id, full_name, nim, institution, avatar_url, github_url)')
+      .single()
+
+    if (error) throw new OpError(error.message)
+    ctx.changed('team_messages')
+    return data as unknown as TeamMessageItem
+  },
+
+  'profile.update': async (ctx, { fullName, githubUrl, phone }) => {
+    const updates: Record<string, unknown> = {}
+    if (fullName !== undefined) updates.full_name = fullName.trim()
+    if (githubUrl !== undefined) {
+      let g = githubUrl ? githubUrl.trim() : null
+      if (g && !g.startsWith('http://') && !g.startsWith('https://')) {
+        g = `https://github.com/${g.replace(/^@/, '')}`
+      }
+      updates.github_url = g || null
+    }
+    if (phone !== undefined) updates.phone = phone ? phone.trim() : null
+
+    done(await ctx.supabase.from('profiles').update(updates).eq('id', ctx.userId))
+    ctx.changed('profiles', ctx.userId)
+    return null
   },
 
   'team.join': async (ctx, { teamId }) => {

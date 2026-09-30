@@ -1,3 +1,4 @@
+/* eslint-disable @next/next/no-img-element */
 'use client'
 
 import React, { useState } from 'react'
@@ -13,6 +14,8 @@ import { Page, PageHeader } from '@/components/Page'
 import { Panel } from '@/components/Panel'
 import { RequireAuth } from '@/components/RequireAuth'
 import { EmptyState, ErrorState, LoadingState } from '@/components/States'
+import { GitHubIcon } from '@/components/GitHubIcon'
+import { TeamChat } from './TeamChat'
 import { errorMessage } from '@/lib/hooks/useAsync'
 import { useLive } from '@/lib/hooks/useLive'
 import { realtime } from '@/lib/realtime/client'
@@ -26,6 +29,12 @@ const styles = stylex.create({
   grid: {
     display: 'grid',
     gridTemplateColumns: { default: 'minmax(0, 1fr) minmax(0, 1.3fr)', [MOBILE]: '1fr' },
+    gap: 20,
+    alignItems: 'start',
+  },
+  teamGrid: {
+    display: 'grid',
+    gridTemplateColumns: { default: 'minmax(0, 1fr) minmax(0, 1.25fr)', [MOBILE]: '1fr' },
     gap: 20,
     alignItems: 'start',
   },
@@ -55,6 +64,87 @@ const styles = stylex.create({
     alignItems: 'center',
     justifyContent: 'space-between',
     gap: 12,
+  },
+  teamHeaderRow: {
+    display: 'flex',
+    alignItems: 'center',
+    gap: 14,
+  },
+  teamLogoWrap: {
+    position: 'relative',
+    flexShrink: 0,
+  },
+  teamLogo: {
+    width: 52,
+    height: 52,
+    borderRadius: radii.md,
+    objectFit: 'cover',
+    borderWidth: 1,
+    borderStyle: 'solid',
+    borderColor: colors.line,
+    display: 'block',
+  },
+  teamLogoPlaceholder: {
+    width: 52,
+    height: 52,
+    borderRadius: radii.md,
+    backgroundColor: colors.surfaceRaised,
+    borderWidth: 1,
+    borderStyle: 'solid',
+    borderColor: colors.line,
+    display: 'grid',
+    placeItems: 'center',
+    fontFamily: fonts.mono,
+    fontSize: 20,
+    fontWeight: 700,
+    color: colors.brand,
+  },
+  uploadBadge: {
+    position: 'absolute',
+    bottom: -4,
+    right: -4,
+    width: 22,
+    height: 22,
+    borderRadius: '50%',
+    backgroundColor: colors.surfaceRaised,
+    borderWidth: 1,
+    borderStyle: 'solid',
+    borderColor: colors.lineStrong,
+    display: 'grid',
+    placeItems: 'center',
+    cursor: 'pointer',
+    color: colors.text,
+    transition: 'background-color 150ms ease',
+    ':hover': {
+      backgroundColor: colors.brand,
+      color: '#FFFFFF',
+    },
+  },
+  cardLogo: {
+    width: 34,
+    height: 34,
+    borderRadius: radii.sm,
+    objectFit: 'cover',
+    borderWidth: 1,
+    borderStyle: 'solid',
+    borderColor: colors.line,
+    flexShrink: 0,
+  },
+  cardLogoPlaceholder: {
+    width: 34,
+    height: 34,
+    borderRadius: radii.sm,
+    backgroundColor: colors.surfaceRaised,
+    borderWidth: 1,
+    borderStyle: 'solid',
+    borderColor: colors.line,
+    display: 'grid',
+    placeItems: 'center',
+    fontFamily: fonts.mono,
+    fontSize: 14,
+    fontWeight: 700,
+    color: colors.brand,
+    flexShrink: 0,
   },
   teamName: {
     fontFamily: fonts.mono,
@@ -125,6 +215,18 @@ const styles = stylex.create({
     fontSize: 12,
     color: colors.textMuted,
   },
+  memberGithub: {
+    display: 'inline-flex',
+    alignItems: 'center',
+    gap: 4,
+    color: colors.sky,
+    fontSize: 12,
+    textDecoration: 'none',
+    marginTop: 2,
+    ':hover': {
+      color: colors.text,
+    },
+  },
   leaderIcon: {
     color: colors.warning,
   },
@@ -143,6 +245,16 @@ const styles = stylex.create({
     color: colors.text,
     marginBottom: 12,
   },
+  previewLogo: {
+    width: 44,
+    height: 44,
+    borderRadius: radii.sm,
+    objectFit: 'cover',
+    borderWidth: 1,
+    borderStyle: 'solid',
+    borderColor: colors.line,
+    flexShrink: 0,
+  },
 })
 
 function Slots({ count }: { count: number }) {
@@ -158,6 +270,7 @@ function Slots({ count }: { count: number }) {
 function MyTeam({ team, profile }: { team: TeamWithMembers; profile: Profile }) {
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
+  const [uploadingImage, setUploadingImage] = useState(false)
   const [pending, setPending] = useState<{ title: string; message?: string; action: () => Promise<unknown> } | null>(null)
   const isLeader = team.leader_id === profile.id
   const isFull = team.members.length >= TEAM_MAX_MEMBERS
@@ -171,6 +284,26 @@ function MyTeam({ team, profile }: { team: TeamWithMembers; profile: Profile }) 
       setError(errorMessage(err))
     }
     setBusy(false)
+  }
+
+  async function handleImageUpload(e: React.ChangeEvent<HTMLInputElement>) {
+    const file = e.target.files?.[0]
+    if (!file) return
+    setUploadingImage(true)
+    setError(null)
+    try {
+      const formData = new FormData()
+      formData.append('file', file)
+      const res = await fetch('/api/upload', { method: 'POST', body: formData })
+      const data = await res.json()
+      if (!res.ok) throw new Error(data.error || 'Gagal mengunggah logo tim.')
+      await realtime.request('team.setImage', { imageUrl: data.url })
+    } catch (err) {
+      setError(errorMessage(err))
+    } finally {
+      setUploadingImage(false)
+      e.target.value = ''
+    }
   }
 
   function confirmLeave() {
@@ -209,15 +342,61 @@ function MyTeam({ team, profile }: { team: TeamWithMembers; profile: Profile }) 
       }
     >
       {error && <Alert type="error">{error}</Alert>}
-      <div {...stylex.props(styles.row)}>
-        <span {...stylex.props(styles.teamName)}>{team.name}</span>
-        <Slots count={team.members.length} />
+
+      <div {...stylex.props(styles.teamHeaderRow)}>
+        <div {...stylex.props(styles.teamLogoWrap)}>
+          {team.image_url ? (
+            <img
+              src={team.image_url}
+              alt={`Logo tim ${team.name}`}
+              {...stylex.props(styles.teamLogo)}
+            />
+          ) : (
+            <div {...stylex.props(styles.teamLogoPlaceholder)}>
+              {team.name.charAt(0).toUpperCase()}
+            </div>
+          )}
+          {isLeader && (
+            <label
+              title={uploadingImage ? 'Mengunggah logo...' : 'Ubah logo tim (ke Supabase Storage)'}
+              {...stylex.props(styles.uploadBadge)}
+            >
+              <Icon name="photo_camera" size={13} />
+              <input
+                type="file"
+                accept="image/*"
+                style={{ display: 'none' }}
+                onChange={handleImageUpload}
+                disabled={uploadingImage || busy}
+              />
+            </label>
+          )}
+        </div>
+
+        <div style={{ flex: 1, minWidth: 0 }}>
+          <div {...stylex.props(styles.row)}>
+            <span {...stylex.props(styles.teamName)}>{team.name}</span>
+            <Slots count={team.members.length} />
+          </div>
+          {uploadingImage && (
+            <span style={{ fontSize: 11, color: colors.textMuted, fontFamily: fonts.mono }}>
+              Mengunggah logo tim ke Supabase Storage…
+            </span>
+          )}
+        </div>
       </div>
+
       {team.description && <p {...stylex.props(styles.desc)}>{team.description}</p>}
 
       <ul {...stylex.props(styles.members)}>
         {team.members.map((m, i) => {
           const leader = m.id === team.leader_id
+          const githubHref = m.github_url
+            ? m.github_url.startsWith('http')
+              ? m.github_url
+              : `https://github.com/${m.github_url.replace(/^@/, '')}`
+            : null
+
           return (
             <li key={m.id} {...stylex.props(styles.member, i === 0 && styles.memberFirst)}>
               <Icon
@@ -235,6 +414,18 @@ function MyTeam({ team, profile }: { team: TeamWithMembers; profile: Profile }) 
                   {leader ? 'ketua' : 'anggota'}
                   {m.nim ? ` · ${m.nim}` : ''}
                 </span>
+                {githubHref && (
+                  <a
+                    href={githubHref}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    {...stylex.props(styles.memberGithub)}
+                    title={`GitHub: ${m.github_url}`}
+                  >
+                    <GitHubIcon size={12} />
+                    <span>{m.github_url?.replace(/^https?:\/\/github\.com\//, '@')}</span>
+                  </a>
+                )}
               </span>
               {isLeader && !leader && (
                 <Button
@@ -304,15 +495,36 @@ function MyTeam({ team, profile }: { team: TeamWithMembers; profile: Profile }) 
 function CreateTeam() {
   const [name, setName] = useState('')
   const [description, setDescription] = useState('')
+  const [logoFile, setLogoFile] = useState<File | null>(null)
+  const [previewUrl, setPreviewUrl] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
+
+  function handleFileChange(e: React.ChangeEvent<HTMLInputElement>) {
+    const file = e.target.files?.[0] || null
+    setLogoFile(file)
+    if (file) {
+      setPreviewUrl(URL.createObjectURL(file))
+    } else {
+      setPreviewUrl(null)
+    }
+  }
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault()
     setBusy(true)
     setError(null)
     try {
-      await realtime.request('team.create', { name, description })
+      let uploadedUrl: string | null = null
+      if (logoFile) {
+        const formData = new FormData()
+        formData.append('file', logoFile)
+        const res = await fetch('/api/upload', { method: 'POST', body: formData })
+        const data = await res.json()
+        if (!res.ok) throw new Error(data.error || 'Gagal mengunggah logo tim.')
+        uploadedUrl = data.url
+      }
+      await realtime.request('team.create', { name, description, imageUrl: uploadedUrl })
     } catch (err) {
       setError(errorMessage(err))
     }
@@ -323,6 +535,7 @@ function CreateTeam() {
     <Panel title="Buat tim baru">
       <form onSubmit={handleSubmit} {...stylex.props(styles.form)}>
         {error && <Alert type="error">{error}</Alert>}
+
         <Field
           label="Nama tim"
           icon="groups"
@@ -333,8 +546,10 @@ function CreateTeam() {
             maxLength: 60,
             value: name,
             onChange: (e) => setName(e.target.value),
+            disabled: busy,
           }}
         />
+
         <Field
           label="Deskripsi"
           optional
@@ -344,8 +559,34 @@ function CreateTeam() {
             maxLength: 280,
             value: description,
             onChange: (e) => setDescription(e.target.value),
+            disabled: busy,
           }}
         />
+
+        <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
+          {previewUrl && (
+            <img
+              src={previewUrl}
+              alt="Preview logo"
+              {...stylex.props(styles.previewLogo)}
+            />
+          )}
+          <div style={{ flex: 1 }}>
+            <Field
+              label="Logo Tim"
+              optional
+              icon="image"
+              hint="Format PNG, JPG, WEBP (maks 5MB)"
+              inputProps={{
+                type: 'file',
+                accept: 'image/*',
+                onChange: handleFileChange,
+                disabled: busy,
+              }}
+            />
+          </div>
+        </div>
+
         <Button type="submit" icon="add" disabled={busy}>
           {busy ? 'Membuat…' : 'Buat tim'}
         </Button>
@@ -385,7 +626,10 @@ function TeamPage({ profile }: { profile: Profile }) {
       />
 
       {myTeam ? (
-        <MyTeam team={myTeam} profile={profile} />
+        <div {...stylex.props(styles.teamGrid)}>
+          <MyTeam team={myTeam} profile={profile} />
+          <TeamChat teamId={myTeam.id} profile={profile} />
+        </div>
       ) : (
         <div {...stylex.props(styles.grid)}>
           <CreateTeam />
@@ -404,16 +648,46 @@ function TeamPage({ profile }: { profile: Profile }) {
                 {openTeams.map((team) => {
                   const leader = team.members.find((m) => m.id === team.leader_id)
                   const slotsLeft = TEAM_MAX_MEMBERS - team.members.length
+                  const leaderGithub = leader?.github_url
+                    ? leader.github_url.startsWith('http')
+                      ? leader.github_url
+                      : `https://github.com/${leader.github_url.replace(/^@/, '')}`
+                    : null
+
                   return (
                     <article key={team.id} {...stylex.props(styles.teamCard)}>
                       <div {...stylex.props(styles.row)}>
-                        <span {...stylex.props(styles.teamName)}>{team.name}</span>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: 10, minWidth: 0 }}>
+                          {team.image_url ? (
+                            <img
+                              src={team.image_url}
+                              alt={`Logo ${team.name}`}
+                              {...stylex.props(styles.cardLogo)}
+                            />
+                          ) : (
+                            <div {...stylex.props(styles.cardLogoPlaceholder)}>
+                              {team.name.charAt(0).toUpperCase()}
+                            </div>
+                          )}
+                          <span {...stylex.props(styles.teamName)}>{team.name}</span>
+                        </div>
                         <Slots count={team.members.length} />
                       </div>
                       {team.description && <p {...stylex.props(styles.desc)}>{team.description}</p>}
                       <span {...stylex.props(styles.meta)}>
                         <Icon name="star" size={16} />
-                        {leader?.full_name ?? '—'}
+                        <span>{leader?.full_name ?? '—'}</span>
+                        {leaderGithub && (
+                          <a
+                            href={leaderGithub}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            style={{ color: '#60a5fa', display: 'inline-flex', alignItems: 'center' }}
+                            title={`GitHub: ${leader?.github_url}`}
+                          >
+                            <GitHubIcon size={12} />
+                          </a>
+                        )}
                       </span>
                       <span {...stylex.props(styles.meta)}>
                         <Icon name="person_add" size={16} />

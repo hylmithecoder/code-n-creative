@@ -18,10 +18,19 @@ import type {
 
 export const WS_PATH = '/ws'
 
-export type MemberProfile = Pick<Profile, 'id' | 'full_name' | 'nim' | 'institution'>
+export type MemberProfile = Pick<Profile, 'id' | 'full_name' | 'nim' | 'institution' | 'avatar_url' | 'github_url'>
 
 export interface TeamWithMembers extends Team {
   members: (MemberProfile & { joined_at: string })[]
+}
+
+export interface TeamMessageItem {
+  id: string
+  team_id: string
+  sender_id: string
+  message: string
+  created_at: string
+  sender: MemberProfile
 }
 
 export interface SessionWithExercises extends CampSession {
@@ -71,11 +80,13 @@ export type LiveTable =
   | 'quiz_questions'
   | 'submissions'
   | 'certificates'
+  | 'team_messages'
 
 /** Every operation the WebSocket accepts: arguments and result. */
 export interface Ops {
   // ---- reads -----------------------------------------------------------
   'teams.list': { args: void; result: TeamWithMembers[] }
+  'team.messages.list': { args: { teamId: string }; result: TeamMessageItem[] }
   'paths.list': { args: { activeOnly: boolean }; result: LearningPath[] }
   'progress.mine': { args: void; result: PathProgress[] }
   'sessions.list': { args: { scope: 'mine' | 'all' }; result: SessionWithExercises[] }
@@ -86,11 +97,17 @@ export interface Ops {
   'participants.list': { args: void; result: ParticipantRow[] }
 
   // ---- writes ----------------------------------------------------------
-  'team.create': { args: { name: string; description: string }; result: string }
+  'team.create': { args: { name: string; description: string; imageUrl?: string | null }; result: string }
   'team.join': { args: { teamId: string }; result: null }
   'team.leave': { args: void; result: null }
   'team.removeMember': { args: { userId: string }; result: null }
   'team.setOpen': { args: { isOpen: boolean }; result: null }
+  'team.setImage': { args: { imageUrl: string | null }; result: null }
+  'team.message.send': { args: { teamId: string; message: string }; result: TeamMessageItem }
+  'profile.update': {
+    args: { fullName?: string; githubUrl?: string | null; phone?: string | null }
+    result: null
+  }
   'path.enroll': { args: { pathId: string }; result: null }
   'path.create': {
     args: { title: string; slug: string; description: string; minExercises: number }

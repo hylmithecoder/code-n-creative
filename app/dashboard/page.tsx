@@ -17,6 +17,8 @@ import { errorMessage } from '@/lib/hooks/useAsync'
 import { useLive } from '@/lib/hooks/useLive'
 import { realtime } from '@/lib/realtime/client'
 import { formatDateTime, isPastDue } from '@/lib/camp'
+import { ProfileModal } from '@/components/ProfileModal'
+import { GitHubIcon } from '@/components/GitHubIcon'
 import type { Profile } from '@/lib/supabase/scheme'
 import { TEAM_MAX_MEMBERS } from '@/lib/supabase/scheme'
 
@@ -146,6 +148,7 @@ const styles = stylex.create({
 function Dashboard({ profile }: { profile: Profile }) {
   const [enrollError, setEnrollError] = useState<string | null>(null)
   const [busyPath, setBusyPath] = useState<string | null>(null)
+  const [editProfileOpen, setEditProfileOpen] = useState(false)
 
   const state = useLive(
     async () => {
@@ -194,12 +197,53 @@ function Dashboard({ profile }: { profile: Profile }) {
   const now = new Date().toISOString()
   const upcoming = sessions.filter((s) => (s.ends_at ?? s.starts_at) >= now).slice(0, 4)
 
+  const githubHref = profile.github_url
+    ? profile.github_url.startsWith('http')
+      ? profile.github_url
+      : `https://github.com/${profile.github_url.replace(/^@/, '')}`
+    : null
+
   return (
+    <>
     <Page>
       <PageHeader
         kicker="dashboard"
         title={`Halo, ${profile.full_name.split(' ')[0]}`}
-        description={`${profile.nim ?? ''}${profile.nim ? ' · ' : ''}${profile.institution}`}
+        description={
+          <span>
+            {profile.nim ?? ''}{profile.nim ? ' · ' : ''}{profile.institution}
+            {githubHref && (
+              <>
+                {' · '}
+                <a
+                  href={githubHref}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  style={{
+                    color: '#60a5fa',
+                    textDecoration: 'none',
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    gap: 4,
+                  }}
+                >
+                  <GitHubIcon size={14} />
+                  <span>{profile.github_url?.replace(/^https?:\/\/github\.com\//, '@')}</span>
+                </a>
+              </>
+            )}
+          </span>
+        }
+        actions={
+          <Button
+            variant="secondary"
+            size="sm"
+            icon="edit"
+            onClick={() => setEditProfileOpen(true)}
+          >
+            Edit Profil
+          </Button>
+        }
       />
 
       <div {...stylex.props(styles.stats)}>
@@ -363,6 +407,12 @@ function Dashboard({ profile }: { profile: Profile }) {
         </div>
       </div>
     </Page>
+    <ProfileModal
+      open={editProfileOpen}
+      profile={profile}
+      onClose={() => setEditProfileOpen(false)}
+    />
+    </>
   )
 }
 
