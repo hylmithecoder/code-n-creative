@@ -12,6 +12,7 @@ import { createStaticHandler, SECURITY_HEADERS, type AssetMap } from './static'
 import { createDevProxy, startNextDev, type ProxySocketData } from './dev-proxy'
 import { handleImport } from './http/import'
 import { handleUpload } from './http/upload'
+import { findFreePort, listenWithFallback } from './ports'
 
 type SocketData = RealtimeSocketData | ProxySocketData
 
@@ -28,11 +29,11 @@ function isRealtime(ws: ServerWebSocket<SocketData>): ws is ServerWebSocket<Real
 }
 
 export async function start({ dev, assets }: StartOptions) {
-  const port = Number(process.env.PORT || 3000)
+  const preferredPort = Number(process.env.PORT || 3000)
   const hostname = process.env.HOST || '0.0.0.0'
 
-  const nextDev = dev ? await startNextDev(port + 1) : null
-  const proxy = dev ? createDevProxy(port + 1) : null
+  // Dev only: set once `next dev` is up (it starts after we know our own port).
+  let proxy: ReturnType<typeof createDevProxy> | null = null
   const serveStatic = dev ? null : createStaticHandler(assets ? { assets } : { dir: 'out' })
 
   const hub = new RealtimeHub()
@@ -43,7 +44,7 @@ export async function start({ dev, assets }: StartOptions) {
     }
   )
 
-  const server = Bun.serve<SocketData>({
+  const server = listenWithFallback(preferredPort, (port) => Bun.serve<SocketData>({
     port,
     hostname,
     maxRequestBodySize: MAX_BODY_BYTES,
@@ -61,6 +62,9 @@ export async function start({ dev, assets }: StartOptions) {
       if (url.pathname === '/api/upload' && req.method === 'POST') return handleUpload(req)
       if (url.pathname === '/healthz') return new Response('ok', { headers: SECURITY_HEADERS })
 
+      if (dev && !proxy) {
+        return new Response('Menyiapkan next dev…', { status: 503, headers: { 'Retry-After': '2' } })
+      }
       if (proxy) {
         if (req.headers.get('upgrade')?.toLowerCase() === 'websocket') {
           return srv.upgrade(req, { data: proxy.upgradeData(req, url) })
@@ -94,7 +98,14 @@ export async function start({ dev, assets }: StartOptions) {
       console.error('[server]', err)
       return new Response('Internal Server Error', { status: 500, headers: SECURITY_HEADERS })
     },
-  })
+  }))
+
+  let nextDev: Awaited<ReturnType<typeof startNextDev>> | null = null
+  if (dev) {
+    const nextPort = findFreePort(Number(server.port) + 1)
+    nextDev = await startNextDev(nextPort)
+    proxy = createDevProxy(nextPort)
+  }
 
   console.log(
     `> TRPL Coding Camp on http://localhost:${server.port} (${dev ? 'development' : 'production'}), WebSocket at ${WS_PATH}`
@@ -112,5 +123,8 @@ export async function start({ dev, assets }: StartOptions) {
 }
 
 if (import.meta.main) {
-  await start({ dev: process.argv.includes('--dev') })
+  start({ dev: process.argv.includes('--dev') }).catch((err) => {
+    console.error(`\n✗ ${err instanceof Error ? err.message : err}`)
+    process.exit(1)
+  })
 }

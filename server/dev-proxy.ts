@@ -24,7 +24,12 @@ export async function startNextDev(port: number) {
 
   const deadline = Date.now() + 60_000
   while (Date.now() < deadline) {
-    if (child.exitCode !== null) throw new Error(`next dev exited with code ${child.exitCode}`)
+    if (child.exitCode !== null) {
+      throw new Error(
+        `next dev berhenti (kode ${child.exitCode}). Next hanya mengizinkan satu dev server per folder — ` +
+          'cek apakah `bun run dev` lain masih berjalan.'
+      )
+    }
     try {
       await fetch(`http://127.0.0.1:${port}/`, { method: 'HEAD' })
       return child

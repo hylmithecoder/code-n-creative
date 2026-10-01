@@ -50,7 +50,10 @@ const assets: Record<string, string> = {
 ${entries.join('\n')}
 }
 
-await start({ dev: false, assets })
+start({ dev: false, assets }).catch((err) => {
+  console.error(\`\\n✗ \${err instanceof Error ? err.message : err}\`)
+  process.exit(1)
+})
 `
 )
 console.log(`Embedded ${files.length} files from out/`)
