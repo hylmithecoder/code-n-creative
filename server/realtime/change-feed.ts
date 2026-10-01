@@ -72,8 +72,8 @@ export function startChangeFeed(onChange: (event: ChangeEvent) => void, onStatus
     next.on('notification', (msg) => {
       if (msg.channel !== CHANNEL || !msg.payload) return
       try {
-        const payload = JSON.parse(msg.payload) as { table: string; owner: string | null }
-        onChange({ table: payload.table, owner: payload.owner })
+        const payload = JSON.parse(msg.payload) as { table: string; owner: string | null; team?: string | null }
+        onChange({ table: payload.table, owner: payload.owner, team: payload.team ?? null })
       } catch {
         // ignore malformed payloads
       }

@@ -1,12 +1,7 @@
-import type { IncomingMessage } from 'node:http'
-import type { Duplex } from 'node:stream'
-import { WebSocketServer, type WebSocket } from 'ws'
-import { createClient, type SupabaseClient } from '@supabase/supabase-js'
+import type { ServerWebSocket } from 'bun'
 import type { ClientMessage, LiveTable, OpName, ServerMessage } from '@/lib/realtime/protocol'
+import { authenticateToken, type AuthSession } from '../auth'
 import { handlers, OpError, type OpContext } from './ops'
-
-const HEARTBEAT_MS = 30_000
-const MAX_PAYLOAD_BYTES = 256 * 1024
 
 /** Rows of these tables are private: only their owner and staff hear about changes. */
 const OWNED_TABLES = new Set<LiveTable>(['profiles', 'path_enrollments', 'submissions', 'certificates'])
@@ -24,124 +19,106 @@ const LIVE_TABLES = new Set<LiveTable>([
   'team_messages',
 ])
 
-interface Session {
-  userId: string
-  isStaff: boolean
-  supabase: SupabaseClient
+export interface RealtimeSocketData {
+  kind: 'realtime'
+  session: AuthSession | null
+  /** The user's current team, used to route `team_progress` events. */
+  teamId: string | null
 }
 
-interface Connection {
-  ws: WebSocket
-  alive: boolean
-  session: Session | null
-}
+type Socket = ServerWebSocket<RealtimeSocketData>
 
 export interface ChangeEvent {
   table: string
   owner: string | null
-}
-
-function supabaseEnv() {
-  const url = process.env.NEXT_PUBLIC_SUPABASE_URL
-  const key = process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY || process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY
-  if (!url || !key) throw new Error('Missing Supabase environment variables')
-  return { url, key }
+  /** For submissions: the owner's team (from the change feed). */
+  team?: string | null
 }
 
 export class RealtimeHub {
-  private readonly wss = new WebSocketServer({ noServer: true, maxPayload: MAX_PAYLOAD_BYTES })
-  private readonly connections = new Set<Connection>()
-  private readonly heartbeat: NodeJS.Timeout
-  /** True while the Postgres change feed is connected; ops then skip manual broadcasts. */
+  private readonly sockets = new Set<Socket>()
+  /** True while the Postgres change feed is live; ops then skip manual broadcasts. */
   feedActive = false
 
-  constructor() {
-    this.wss.on('connection', (ws) => this.onConnection(ws))
-    this.heartbeat = setInterval(() => {
-      for (const conn of this.connections) {
-        if (!conn.alive) {
-          conn.ws.terminate()
-          continue
-        }
-        conn.alive = false
-        conn.ws.ping()
-      }
-    }, HEARTBEAT_MS)
+  open(ws: Socket) {
+    this.sockets.add(ws)
   }
 
-  handleUpgrade(req: IncomingMessage, socket: Duplex, head: Buffer) {
-    this.wss.handleUpgrade(req, socket, head, (ws) => this.wss.emit('connection', ws, req))
+  close(ws: Socket) {
+    this.sockets.delete(ws)
+  }
+
+  message(ws: Socket, raw: string | Buffer) {
+    let msg: ClientMessage
+    try {
+      msg = JSON.parse(String(raw)) as ClientMessage
+    } catch {
+      return ws.close(1003, 'invalid json')
+    }
+    if (msg.t === 'auth') void this.authenticate(ws, msg.token)
+    else if (msg.t === 'req') void this.handleRequest(ws, msg.id, msg.op, msg.args)
   }
 
   /** Fan a database change out to every connection allowed to know about it. */
-  broadcast({ table, owner }: ChangeEvent) {
+  broadcast({ table, owner, team }: ChangeEvent) {
     if (!LIVE_TABLES.has(table as LiveTable)) return
-    const message: ServerMessage = { t: 'change', table: table as LiveTable }
-    for (const conn of this.connections) {
-      const s = conn.session
+    const message = JSON.stringify({ t: 'change', table: table as LiveTable } satisfies ServerMessage)
+    for (const ws of this.sockets) {
+      const s = ws.data.session
       if (!s) continue
+      if (table === 'team_members' && s.userId === owner) void this.refreshTeam(ws)
       if (OWNED_TABLES.has(table as LiveTable) && !s.isStaff && s.userId !== owner) continue
-      this.send(conn, message)
+      ws.send(message)
+    }
+
+    // Teammates only learn that progress changed, never the submission itself.
+    if (table === 'submissions' && owner) {
+      const teamId = team ?? this.teamOf(owner)
+      if (!teamId) return
+      const progress = JSON.stringify({ t: 'change', table: 'team_progress' } satisfies ServerMessage)
+      for (const ws of this.sockets) {
+        if (ws.data.session && ws.data.teamId === teamId) ws.send(progress)
+      }
     }
   }
 
-  close() {
-    clearInterval(this.heartbeat)
-    for (const conn of this.connections) conn.ws.close(1001, 'server shutting down')
-    this.wss.close()
+  /** Team of a connected user (fallback when the event carries no team). */
+  private teamOf(userId: string) {
+    for (const ws of this.sockets) if (ws.data.session?.userId === userId && ws.data.teamId) return ws.data.teamId
+    return null
   }
 
-  private onConnection(ws: WebSocket) {
-    const conn: Connection = { ws, alive: true, session: null }
-    this.connections.add(conn)
-
-    ws.on('pong', () => {
-      conn.alive = true
-    })
-    ws.on('close', () => this.connections.delete(conn))
-    ws.on('error', () => ws.terminate())
-    ws.on('message', (raw) => {
-      let msg: ClientMessage
-      try {
-        msg = JSON.parse(raw.toString()) as ClientMessage
-      } catch {
-        return ws.close(1003, 'invalid json')
-      }
-      if (msg.t === 'auth') void this.authenticate(conn, msg.token)
-      else if (msg.t === 'req') void this.handleRequest(conn, msg.id, msg.op, msg.args)
-    })
+  private async refreshTeam(ws: Socket) {
+    const s = ws.data.session
+    if (!s) return
+    const { data } = await s.supabase.from('team_members').select('team_id').eq('user_id', s.userId).maybeSingle()
+    ws.data.teamId = (data?.team_id as string | undefined) ?? null
   }
 
-  private async authenticate(conn: Connection, token: string) {
+  shutdown() {
+    for (const ws of this.sockets) ws.close(1001, 'server shutting down')
+  }
+
+  private async authenticate(ws: Socket, token: string) {
     try {
-      const { url, key } = supabaseEnv()
-      // Stateless client: the browser keeps refreshing its own token and re-sends it.
-      const supabase = createClient(url, key, {
-        auth: { persistSession: false, autoRefreshToken: false },
-        global: { headers: { Authorization: `Bearer ${token}` } },
-      })
-      const { data, error } = await supabase.auth.getUser(token)
-      if (error || !data.user) throw new Error(error?.message ?? 'Sesi tidak valid.')
-
-      const { data: profile } = await supabase.from('profiles').select('role').eq('id', data.user.id).maybeSingle()
-      conn.session = {
-        userId: data.user.id,
-        isStaff: profile?.role === 'admin' || profile?.role === 'committee',
-        supabase,
-      }
-      this.send(conn, { t: 'ready', userId: data.user.id })
+      ws.data.session = await authenticateToken(token)
+      await this.refreshTeam(ws)
+      this.send(ws, { t: 'ready', userId: ws.data.session.userId })
     } catch (err) {
-      conn.session = null
-      this.send(conn, { t: 'auth_error', message: err instanceof Error ? err.message : 'Autentikasi gagal.' })
+      ws.data.session = null
+      ws.data.teamId = null
+      this.send(ws, { t: 'auth_error', message: err instanceof Error ? err.message : 'Autentikasi gagal.' })
     }
   }
 
-  private async handleRequest(conn: Connection, id: number, op: OpName, args: unknown) {
-    const session = conn.session
-    if (!session) return this.send(conn, { t: 'res', id, ok: false, error: 'Belum terautentikasi.' })
+  private async handleRequest(ws: Socket, id: number, op: OpName, args: unknown) {
+    const session = ws.data.session
+    if (!session) return this.send(ws, { t: 'res', id, ok: false, error: 'Belum terautentikasi.' })
 
-    const handler = handlers[op] as ((ctx: OpContext, args: unknown) => Promise<unknown>) | undefined
-    if (!handler) return this.send(conn, { t: 'res', id, ok: false, error: `Operasi tidak dikenal: ${op}` })
+    const handler = (Object.hasOwn(handlers, op) ? handlers[op] : undefined) as
+      | ((ctx: OpContext, args: unknown) => Promise<unknown>)
+      | undefined
+    if (!handler) return this.send(ws, { t: 'res', id, ok: false, error: `Operasi tidak dikenal: ${op}` })
 
     const ctx: OpContext = {
       ...session,
@@ -152,10 +129,10 @@ export class RealtimeHub {
 
     try {
       const data = await handler(ctx, args ?? undefined)
-      this.send(conn, { t: 'res', id, ok: true, data })
+      this.send(ws, { t: 'res', id, ok: true, data })
     } catch (err) {
       if (!(err instanceof OpError)) console.error(`[ws] ${op} failed`, err)
-      this.send(conn, {
+      this.send(ws, {
         t: 'res',
         id,
         ok: false,
@@ -164,7 +141,7 @@ export class RealtimeHub {
     }
   }
 
-  private send(conn: Connection, message: ServerMessage) {
-    if (conn.ws.readyState === conn.ws.OPEN) conn.ws.send(JSON.stringify(message))
+  private send(ws: Socket, message: ServerMessage) {
+    if (ws.readyState === 1) ws.send(JSON.stringify(message))
   }
 }

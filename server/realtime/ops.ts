@@ -15,6 +15,7 @@ import type {
   ReviewItem,
   SessionWithExercises,
   TeamMessageItem,
+  TeamProgress,
   TeamWithMembers,
 } from '@/lib/realtime/protocol'
 import type {
@@ -137,17 +138,45 @@ export const handlers: Handlers = {
     unwrap<Submission[]>(await ctx.supabase.from('submissions').select('*').eq('user_id', ctx.userId)),
 
   'exercise.detail': async (ctx, { id }) => {
-    const [exercise, submission, questions] = await Promise.all([
+    const [exercise, submission] = await Promise.all([
       ctx.supabase.from('exercises').select('*, session:camp_sessions(title, starts_at)').eq('id', id).maybeSingle(),
       ctx.supabase.from('submissions').select('*').eq('exercise_id', id).eq('user_id', ctx.userId).maybeSingle(),
-      ctx.supabase.from('quiz_questions').select('*').eq('exercise_id', id).order('position'),
     ])
     const ex = unwrap<ExerciseDetail['exercise'] | null>(exercise)
     if (!ex) return null
+    const sub = unwrap<Submission | null>(submission)
+
+    // Quiz questions come from this participant's random draw (start_quiz), never the raw bank.
+    const pastDue = ex.due_at !== null && new Date(ex.due_at).getTime() < Date.now()
+    let questions: QuizQuestion[] = []
+    if (ex.exercise_type === 'quiz' && sub?.status !== 'approved' && !pastDue && ex.is_published) {
+      const drawn = unwrap<Omit<QuizQuestion, 'exercise_id'>[]>(await ctx.supabase.rpc('start_quiz', { p_exercise_id: id }))
+      questions = drawn.map((q) => ({ ...q, exercise_id: id }))
+    }
+    return { exercise: ex, submission: sub, questions }
+  },
+
+  'team.progress': async (ctx): Promise<TeamProgress | null> => {
+    const membership = unwrap<{ team_id: string } | null>(
+      await ctx.supabase.from('team_members').select('team_id').eq('user_id', ctx.userId).maybeSingle()
+    )
+    if (!membership) return null
+
+    const [team, members, statuses] = await Promise.all([
+      ctx.supabase.from('teams').select('id, name').eq('id', membership.team_id).single(),
+      ctx.supabase
+        .from('team_members')
+        .select('joined_at, profile:profiles(id, full_name, nim, institution, avatar_url, github_url)')
+        .eq('team_id', membership.team_id)
+        .order('joined_at'),
+      ctx.supabase.rpc('team_progress'),
+    ])
+    const t = unwrap<{ id: string; name: string }>(team)
     return {
-      exercise: ex,
-      submission: unwrap<Submission | null>(submission),
-      questions: unwrap<QuizQuestion[]>(questions),
+      teamId: t.id,
+      teamName: t.name,
+      members: unwrap<{ profile: MemberProfile }[]>(members).map((m) => m.profile),
+      statuses: unwrap<TeamProgress['statuses']>(statuses),
     }
   },
 
@@ -222,7 +251,7 @@ export const handlers: Handlers = {
       })
     )
     ctx.changed('teams')
-    ctx.changed('team_members')
+    ctx.changed('team_members', ctx.userId)
     return id
   },
 
@@ -279,20 +308,20 @@ export const handlers: Handlers = {
 
   'team.join': async (ctx, { teamId }) => {
     done(await ctx.supabase.rpc('join_team', { p_team_id: teamId }))
-    ctx.changed('team_members')
+    ctx.changed('team_members', ctx.userId)
     return null
   },
 
   'team.leave': async (ctx) => {
     done(await ctx.supabase.rpc('leave_team'))
     ctx.changed('teams')
-    ctx.changed('team_members')
+    ctx.changed('team_members', ctx.userId)
     return null
   },
 
   'team.removeMember': async (ctx, { userId }) => {
     done(await ctx.supabase.rpc('remove_team_member', { p_user_id: userId }))
-    ctx.changed('team_members')
+    ctx.changed('team_members', userId)
     return null
   },
 
@@ -358,6 +387,10 @@ export const handlers: Handlers = {
     const s = ctx.supabase
     const isQuiz = args.type === 'quiz'
     if (isQuiz && args.questions.length === 0) throw new OpError('Kuis butuh minimal satu soal.')
+    const perAttempt = isQuiz ? args.questionsPerAttempt : null
+    if (perAttempt !== null && (perAttempt < 1 || perAttempt > args.questions.length)) {
+      throw new OpError(`Soal per peserta harus antara 1 dan ${args.questions.length}.`)
+    }
 
     const exercise = unwrap<{ id: string }>(
       await s
@@ -369,6 +402,7 @@ export const handlers: Handlers = {
           exercise_type: args.type,
           due_at: args.dueAt,
           pass_score: args.passScore,
+          questions_per_attempt: perAttempt,
           // Quizzes stay hidden until their questions and answer keys are saved.
           is_published: !isQuiz,
         })

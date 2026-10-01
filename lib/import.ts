@@ -1,4 +1,4 @@
-import type { ImportRow } from '@/app/admin/actions'
+import type { ImportRow } from '@/lib/api'
 
 const HEADER_ALIASES: Record<keyof ImportRow, string[]> = {
   nama: ['nama', 'name', 'full_name', 'nama lengkap'],

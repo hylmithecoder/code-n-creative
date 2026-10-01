@@ -1,7 +1,7 @@
 'use client'
 
-import React from 'react'
-import { useParams } from 'next/navigation'
+import React, { Suspense } from 'react'
+import { useSearchParams } from 'next/navigation'
 import * as stylex from '@stylexjs/stylex'
 import { colors, fonts } from '@/lib/stylex/tokens.stylex'
 import { Button } from '@/components/Button'
@@ -120,9 +120,10 @@ const styles = stylex.create({
   },
 })
 
-export default function CertificateRoute() {
-  const { id } = useParams<{ id: string }>()
+function CertificateRoute() {
+  const id = useSearchParams().get('id') ?? ''
   const cert = useAsync(async () => {
+    if (!id) return null
     const { data, error } = await createClient()
       .from('certificates')
       .select('*, profile:profiles(full_name, nim, institution), path:learning_paths(title)')
@@ -174,11 +175,20 @@ export default function CertificateRoute() {
             <span {...stylex.props(styles.footerRight)}>
               Verifikasi:
               <br />
-              {typeof window !== 'undefined' ? window.location.host : ''}/sertifikat/{c.id}
+              {typeof window !== 'undefined' ? window.location.host : ''}/sertifikat/lihat?id={c.id}
             </span>
           </div>
         </div>
       </div>
     </Page>
+  )
+}
+
+// Static export: the certificate id comes from `?id=` and is read on the client.
+export default function CertificateRoutePage() {
+  return (
+    <Suspense fallback={<LoadingState />}>
+      <CertificateRoute />
+    </Suspense>
   )
 }

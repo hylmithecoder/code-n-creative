@@ -210,6 +210,8 @@ export interface Exercise {
   instructions: string
   exercise_type: ExerciseType
   pass_score: number
+  /** Questions drawn per participant from the quiz bank; null = all of them. */
+  questions_per_attempt: number | null
   due_at: string | null
   is_published: boolean
   created_at: string

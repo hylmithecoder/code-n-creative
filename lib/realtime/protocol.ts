@@ -43,6 +43,14 @@ export interface ExerciseDetail {
   questions: QuizQuestion[]
 }
 
+export interface TeamProgress {
+  teamId: string
+  teamName: string
+  members: MemberProfile[]
+  /** Teammates' submission statuses (no answer content). */
+  statuses: { user_id: string; exercise_id: string; status: SubmissionStatus }[]
+}
+
 export interface ReviewItem extends Submission {
   profile: { full_name: string; nim: string | null } | null
   exercise: { title: string; session: { title: string } | null }
@@ -81,6 +89,8 @@ export type LiveTable =
   | 'submissions'
   | 'certificates'
   | 'team_messages'
+  /** Virtual: a teammate's submission changed (sent only to that team). */
+  | 'team_progress'
 
 /** Every operation the WebSocket accepts: arguments and result. */
 export interface Ops {
@@ -95,6 +105,7 @@ export interface Ops {
   'review.list': { args: { status: SubmissionStatus }; result: ReviewItem[] }
   'admin.stats': { args: void; result: AdminStats }
   'participants.list': { args: void; result: ParticipantRow[] }
+  'team.progress': { args: void; result: TeamProgress | null }
 
   // ---- writes ----------------------------------------------------------
   'team.create': { args: { name: string; description: string; imageUrl?: string | null }; result: string }
@@ -137,6 +148,7 @@ export interface Ops {
       type: ExerciseType
       dueAt: string | null
       passScore: number
+      questionsPerAttempt: number | null
       questions: NewQuizQuestion[]
     }
     result: string

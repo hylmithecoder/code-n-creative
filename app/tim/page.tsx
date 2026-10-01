@@ -19,6 +19,7 @@ import { TeamChat } from './TeamChat'
 import { errorMessage } from '@/lib/hooks/useAsync'
 import { useLive } from '@/lib/hooks/useLive'
 import { realtime } from '@/lib/realtime/client'
+import { uploadTeamImage } from '@/lib/api'
 import type { TeamWithMembers } from '@/lib/realtime/protocol'
 import type { Profile } from '@/lib/supabase/scheme'
 import { TEAM_MAX_MEMBERS } from '@/lib/supabase/scheme'
@@ -292,12 +293,8 @@ function MyTeam({ team, profile }: { team: TeamWithMembers; profile: Profile }) 
     setUploadingImage(true)
     setError(null)
     try {
-      const formData = new FormData()
-      formData.append('file', file)
-      const res = await fetch('/api/upload', { method: 'POST', body: formData })
-      const data = await res.json()
-      if (!res.ok) throw new Error(data.error || 'Gagal mengunggah logo tim.')
-      await realtime.request('team.setImage', { imageUrl: data.url })
+      const { url } = await uploadTeamImage(file)
+      await realtime.request('team.setImage', { imageUrl: url })
     } catch (err) {
       setError(errorMessage(err))
     } finally {
@@ -364,7 +361,7 @@ function MyTeam({ team, profile }: { team: TeamWithMembers; profile: Profile }) 
               <Icon name="photo_camera" size={13} />
               <input
                 type="file"
-                accept="image/*"
+                accept="image/png,image/jpeg,image/webp,image/gif"
                 style={{ display: 'none' }}
                 onChange={handleImageUpload}
                 disabled={uploadingImage || busy}
@@ -517,12 +514,7 @@ function CreateTeam() {
     try {
       let uploadedUrl: string | null = null
       if (logoFile) {
-        const formData = new FormData()
-        formData.append('file', logoFile)
-        const res = await fetch('/api/upload', { method: 'POST', body: formData })
-        const data = await res.json()
-        if (!res.ok) throw new Error(data.error || 'Gagal mengunggah logo tim.')
-        uploadedUrl = data.url
+        uploadedUrl = (await uploadTeamImage(logoFile)).url
       }
       await realtime.request('team.create', { name, description, imageUrl: uploadedUrl })
     } catch (err) {

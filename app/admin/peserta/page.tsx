@@ -17,7 +17,7 @@ import { useLive } from '@/lib/hooks/useLive'
 import { realtime } from '@/lib/realtime/client'
 import { parseRegistrationData } from '@/lib/import'
 import { GitHubIcon } from '@/components/GitHubIcon'
-import { importParticipants, type ImportResult, type ImportRow } from '@/app/admin/actions'
+import { importParticipants, type ImportResult, type ImportRow } from '@/lib/api'
 
 const styles = stylex.create({
   importGrid: {
@@ -92,7 +92,12 @@ function ImportPanel({ onImported }: { onImported: () => void }) {
   async function handleImport() {
     if (!rows) return
     setImporting(true)
-    const res = await importParticipants(rows)
+    let res: ImportResult
+    try {
+      res = await importParticipants(rows)
+    } catch (err) {
+      res = { created: 0, skipped: [], error: errorMessage(err) }
+    }
     setImporting(false)
     setResult(res)
     if (res.created > 0) {

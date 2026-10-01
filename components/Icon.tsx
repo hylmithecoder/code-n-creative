@@ -40,6 +40,7 @@ export const ICON_NAMES = [
   'route',
   'schedule',
   'search',
+  'shuffle',
   'send',
   'space_dashboard',
   'star',

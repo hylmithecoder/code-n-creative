@@ -260,6 +260,7 @@ function ExerciseForm({ sessionId, onDone, onCancel }: { sessionId: string; onDo
   const [instructions, setInstructions] = useState('')
   const [dueAt, setDueAt] = useState('')
   const [passScore, setPassScore] = useState('70')
+  const [perAttempt, setPerAttempt] = useState('')
   const [questions, setQuestions] = useState<DraftQuestion[]>([emptyQuestion()])
   const [error, setError] = useState<string | null>(null)
   const [saving, setSaving] = useState(false)
@@ -276,6 +277,7 @@ function ExerciseForm({ sessionId, onDone, onCancel }: { sessionId: string; onDo
         type,
         dueAt: toIso(dueAt),
         passScore: Number(passScore),
+        questionsPerAttempt: type === 'quiz' && perAttempt ? Number(perAttempt) : null,
         questions: type === 'quiz' ? questions : [],
       })
       onDone()
@@ -320,6 +322,21 @@ function ExerciseForm({ sessionId, onDone, onCancel }: { sessionId: string; onDo
           />
         )}
       </div>
+      {type === 'quiz' && (
+        <Field
+          label="Soal per peserta"
+          optional
+          hint={`Diundi acak dari bank (${questions.length} soal). Kosongkan = semua soal, tetap diacak. Gagal → set baru.`}
+          inputProps={{
+            type: 'number',
+            min: 1,
+            max: questions.length,
+            placeholder: String(questions.length),
+            value: perAttempt,
+            onChange: (e) => setPerAttempt(e.target.value),
+          }}
+        />
+      )}
       {type === 'quiz' && <QuizBuilder questions={questions} onChange={setQuestions} />}
       <div {...stylex.props(styles.row)}>
         <Button type="submit" icon="check" disabled={saving}>
@@ -398,7 +415,9 @@ function SessionCard({ session, pathTitle }: { session: SessionWithExercises; pa
               <span {...stylex.props(styles.exerciseInfo)}>
                 <span {...stylex.props(styles.exerciseTitle)}>{e.title}</span>
                 <span {...stylex.props(styles.exerciseMeta)}>
-                  {e.exercise_type === 'quiz' ? `kuis · lulus ≥ ${e.pass_score}` : 'tugas'}
+                  {e.exercise_type === 'quiz'
+                    ? `kuis${e.questions_per_attempt ? ` · ${e.questions_per_attempt} soal acak` : ''} · lulus ≥ ${e.pass_score}`
+                    : 'tugas'}
                   {e.due_at && ` · tenggat ${formatDateTime(e.due_at)}`}
                 </span>
               </span>

@@ -86,7 +86,7 @@ function Certificates({ profile }: { profile: Profile }) {
     setError(null)
     try {
       const id = await realtime.request('certificate.claim', { pathId })
-      router.push(`/sertifikat/${id}`)
+      router.push(`/sertifikat/lihat?id=${id}`)
     } catch (err) {
       setError(errorMessage(err))
     }
@@ -142,7 +142,7 @@ function Certificates({ profile }: { profile: Profile }) {
                 </span>
                 <Progress value={p.approved_count} max={p.min_required} />
                 {done ? (
-                  <Button href={`/sertifikat/${p.certificate_id}`} variant="secondary" icon="verified">
+                  <Button href={`/sertifikat/lihat?id=${p.certificate_id}`} variant="secondary" icon="verified">
                     Lihat sertifikat
                   </Button>
                 ) : eligible ? (

@@ -70,7 +70,7 @@ function Overview() {
   const cards: { href: string; icon: IconName; label: string; value: number; hint: string; attention?: boolean }[] = [
     { href: '/admin/review', icon: 'rate_review', label: 'Menunggu review', value: stats.data.pending, hint: 'Tugas yang perlu dinilai', attention: stats.data.pending > 0 },
     { href: '/admin/peserta', icon: 'groups', label: 'Peserta', value: stats.data.participants, hint: 'Import dari data pendaftaran' },
-    { href: '/admin/peserta', icon: 'group_add', label: 'Tim', value: stats.data.teams, hint: 'Dibentuk oleh peserta' },
+    { href: '/admin/tim', icon: 'group_add', label: 'Tim', value: stats.data.teams, hint: 'Dibentuk oleh peserta' },
     { href: '/admin/jadwal', icon: 'calendar_month', label: 'Jadwal', value: stats.data.sessions, hint: 'Sesi & latihan' },
     { href: '/admin/path', icon: 'workspace_premium', label: 'Sertifikat terbit', value: stats.data.certificates, hint: 'Atur syarat per path' },
   ]

@@ -141,6 +141,14 @@ const styles = stylex.create({
     fontSize: 12,
     color: colors.textMuted,
   },
+  teamCount: {
+    display: { default: 'inline-flex', '@media (max-width: 520px)': 'none' },
+    alignItems: 'center',
+    gap: 4,
+    fontFamily: fonts.mono,
+    fontSize: 11,
+    color: colors.textMuted,
+  },
   chevron: {
     color: colors.textMuted,
   },
@@ -149,25 +157,34 @@ const styles = stylex.create({
 function Schedule({ profile, isStaff }: { profile: Profile; isStaff: boolean }) {
   const state = useLive(
     async () => {
-      const [sessions, paths, submissions] = await Promise.all([
+      const [sessions, paths, submissions, team] = await Promise.all([
         realtime.request('sessions.list', { scope: isStaff ? 'all' : 'mine' }),
         realtime.request('paths.list', { activeOnly: false }),
         realtime.request('submissions.mine'),
+        // Team indicator is optional; never let it break the schedule.
+        realtime.request('team.progress').catch(() => null),
       ])
+      // exercise id → number of teammates who passed it
+      const teamPassed = new Map<string, number>()
+      team?.statuses.forEach((s) => {
+        if (s.status === 'approved') teamPassed.set(s.exercise_id, (teamPassed.get(s.exercise_id) ?? 0) + 1)
+      })
       return {
         sessions,
+        teamSize: team?.members.length ?? 0,
+        teamPassed,
         submissions: new Map(submissions.map((s) => [s.exercise_id, s])),
         pathTitles: new Map(paths.map((p) => [p.id, p.title])),
       }
     },
-    ['camp_sessions', 'exercises', 'learning_paths', 'path_enrollments', 'submissions'],
+    ['camp_sessions', 'exercises', 'learning_paths', 'path_enrollments', 'submissions', 'team_progress', 'team_members'],
     [profile.id, isStaff]
   )
 
   if (state.loading) return <LoadingState />
   if (state.error || !state.data) return <Page><ErrorState message={state.error ?? 'Gagal memuat jadwal.'} /></Page>
 
-  const { sessions, submissions, pathTitles } = state.data
+  const { sessions, submissions, pathTitles, teamSize, teamPassed } = state.data
   const now = new Date().toISOString()
 
   return (
@@ -223,7 +240,7 @@ function Schedule({ profile, isStaff }: { profile: Profile; isStaff: boolean }) 
                       {s.exercises.map((e, i) => (
                         <li key={e.id}>
                           <Link
-                            href={`/latihan/${e.id}`}
+                            href={`/latihan?id=${e.id}`}
                             {...stylex.props(styles.exercise, i === 0 && styles.exerciseFirst)}
                           >
                             <Icon
@@ -238,6 +255,15 @@ function Schedule({ profile, isStaff }: { profile: Profile; isStaff: boolean }) 
                                 {e.due_at && ` · ${isPastDue(e) ? 'ditutup' : 'tenggat'} ${formatDateTime(e.due_at)}`}
                               </span>
                             </span>
+                            {teamSize > 1 && (
+                              <span
+                                {...stylex.props(styles.teamCount)}
+                                title={`${teamPassed.get(e.id) ?? 0} dari ${teamSize} anggota tim sudah lulus`}
+                              >
+                                <Icon name="groups" size={14} />
+                                {teamPassed.get(e.id) ?? 0}/{teamSize}
+                              </span>
+                            )}
                             <SubmissionBadge status={submissions.get(e.id)?.status} />
                             <Icon name="chevron_right" size={18} xstyle={styles.chevron} />
                           </Link>

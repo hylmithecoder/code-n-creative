@@ -1,7 +1,7 @@
 'use client'
 
-import React, { useState } from 'react'
-import { useParams } from 'next/navigation'
+import React, { Suspense, useState } from 'react'
+import { useSearchParams } from 'next/navigation'
 import * as stylex from '@stylexjs/stylex'
 import { colors, fonts, radii } from '@/lib/stylex/tokens.stylex'
 import { Alert } from '@/components/Alert'
@@ -12,6 +12,7 @@ import { Field } from '@/components/Field'
 import { Icon } from '@/components/Icon'
 import { Page, PageHeader } from '@/components/Page'
 import { Panel } from '@/components/Panel'
+import { TeamProgressPanel } from '@/components/TeamProgressPanel'
 import { RequireAuth } from '@/components/RequireAuth'
 import { EmptyState, ErrorState, LoadingState } from '@/components/States'
 import { errorMessage } from '@/lib/hooks/useAsync'
@@ -125,6 +126,13 @@ const styles = stylex.create({
     height: 16,
     flexShrink: 0,
   },
+  drawNote: {
+    display: 'flex',
+    alignItems: 'center',
+    gap: 8,
+    fontSize: 13,
+    color: colors.textMuted,
+  },
   divider: {
     height: 1,
     backgroundColor: colors.line,
@@ -189,7 +197,8 @@ function SubmissionForm({ data }: { data: ExerciseDetail }) {
 
 function QuizForm({ data }: { data: ExerciseDetail }) {
   const { exercise, submission, questions } = data
-  const [answers, setAnswers] = useState<Record<string, number>>(submission?.answers ?? {})
+  // Every attempt is a fresh random draw, so answers always start empty.
+  const [answers, setAnswers] = useState<Record<string, number>>({})
   const [error, setError] = useState<string | null>(null)
   const [saving, setSaving] = useState(false)
   const [showConfirm, setShowConfirm] = useState(false)
@@ -217,6 +226,8 @@ function QuizForm({ data }: { data: ExerciseDetail }) {
   }
 
   if (questions.length === 0) {
+    if (submission?.status === 'approved') return null
+    if (isPastDue(exercise)) return <Alert type="info">Kuis sudah ditutup.</Alert>
     return <EmptyState icon="quiz" title="Soal belum tersedia" />
   }
 
@@ -224,6 +235,12 @@ function QuizForm({ data }: { data: ExerciseDetail }) {
     <>
     <form onSubmit={handleSubmit} {...stylex.props(styles.form)}>
       {error && <Alert type="error">{error}</Alert>}
+      <p {...stylex.props(styles.drawNote)}>
+        <Icon name="shuffle" size={16} />
+        {exercise.questions_per_attempt
+          ? `${questions.length} soal diundi untukmu dari bank soal. Urutan pilihan juga diacak per peserta.`
+          : 'Urutan soal dan pilihan diacak untuk setiap peserta.'}
+      </p>
       {questions.map((q, qi) => (
         <React.Fragment key={q.id}>
           {qi > 0 && <div {...stylex.props(styles.divider)} />}
@@ -252,7 +269,7 @@ function QuizForm({ data }: { data: ExerciseDetail }) {
       ))}
       {!locked && (
         <Button type="submit" icon="check" disabled={saving}>
-          {saving ? 'Menilai…' : submission ? 'Kerjakan ulang' : 'Kirim jawaban'}
+          {saving ? 'Menilai…' : 'Kirim jawaban'}
         </Button>
       )}
     </form>
@@ -351,22 +368,48 @@ function ExercisePage({ profile, id }: { profile: Profile; id: string }) {
           </div>
         )}
         {isQuiz && submission?.status === 'rejected' && (
-          <Alert type="info">Skor belum mencapai {exercise.pass_score}. Kamu boleh mengerjakan ulang.</Alert>
+          <Alert type="info">
+            Skor belum mencapai {exercise.pass_score}. Kerjakan ulang — kamu mendapat set soal baru.
+          </Alert>
         )}
         {submission?.status === 'approved' && (
           <Alert type="success">Latihan ini sudah lulus dan dihitung untuk sertifikat.</Alert>
         )}
         {isQuiz ? (
-          <QuizForm data={state.data} />
+          // A new draw (after a failed attempt) gets a fresh form.
+          <QuizForm key={state.data.questions.map((q) => q.id).join()} data={state.data} />
         ) : (
           <SubmissionForm data={state.data} />
         )}
       </Panel>
+
+      <TeamProgressPanel exerciseId={exercise.id} userId={profile.id} />
     </Page>
   )
 }
 
-export default function ExerciseRoute() {
-  const { id } = useParams<{ id: string }>()
-  return <RequireAuth>{(profile) => <ExercisePage key={id} profile={profile} id={id} />}</RequireAuth>
+function ExerciseRoute() {
+  const id = useSearchParams().get('id') ?? ''
+  return (
+    <RequireAuth>
+      {(profile) =>
+        id ? (
+          <ExercisePage key={id} profile={profile} id={id} />
+        ) : (
+          <Page>
+            <EmptyState icon="assignment" title="Latihan tidak ditemukan" />
+          </Page>
+        )
+      }
+    </RequireAuth>
+  )
+}
+
+// Static export: the exercise id comes from `?id=` and is read on the client.
+export default function ExerciseRoutePage() {
+  return (
+    <Suspense fallback={<LoadingState />}>
+      <ExerciseRoute />
+    </Suspense>
+  )
 }

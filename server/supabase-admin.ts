@@ -1,6 +1,6 @@
 import { createClient } from '@supabase/supabase-js'
 
-// Service-role client. Hanya boleh di-import dari kode server (Server Functions).
+// Service-role client (bypasses RLS). Server-only: never import from app/ or components/.
 export function createAdminClient() {
   const url = process.env.NEXT_PUBLIC_SUPABASE_URL
   const key = process.env.SUPABASE_SERVICE_ROLE_KEY

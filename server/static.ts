@@ -1,0 +1,101 @@
+import path from 'node:path'
+
+/** URL path (e.g. `/masuk.html`) → embedded file path inside the compiled binary. */
+export type AssetMap = Record<string, string>
+
+type Lookup = (urlPath: string) => Promise<Blob | null>
+
+const COMPRESSIBLE = /^(text\/|application\/(javascript|json|xml|manifest\+json)|image\/svg)/
+const MIN_COMPRESS_BYTES = 1024
+const UUID = '[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}'
+
+export const SECURITY_HEADERS = {
+  'X-Content-Type-Options': 'nosniff',
+  'Referrer-Policy': 'strict-origin-when-cross-origin',
+  'X-Frame-Options': 'DENY',
+}
+
+/** Old path-style links (before static export) → query-string routes. */
+const LEGACY_REDIRECTS: [RegExp, (id: string) => string][] = [
+  [new RegExp(`^/latihan/(${UUID})/?$`, 'i'), (id) => `/latihan?id=${id}`],
+  [new RegExp(`^/sertifikat/(${UUID})/?$`, 'i'), (id) => `/sertifikat/lihat?id=${id}`],
+]
+
+function embeddedLookup(assets: AssetMap): Lookup {
+  return async (urlPath) => (Object.hasOwn(assets, urlPath) ? Bun.file(assets[urlPath]) : null)
+}
+
+function directoryLookup(root: string): Lookup {
+  const base = path.resolve(root)
+  return async (urlPath) => {
+    const full = path.resolve(base, `.${urlPath}`)
+    if (!full.startsWith(base + path.sep)) return null
+    const file = Bun.file(full)
+    return (await file.exists()) ? file : null
+  }
+}
+
+function cacheControl(urlPath: string) {
+  if (urlPath.startsWith('/_next/static/')) return 'public, max-age=31536000, immutable'
+  if (urlPath.endsWith('.html')) return 'no-cache'
+  return 'public, max-age=3600'
+}
+
+/** Serves the `next build` static export (`out/`), embedded or from disk. */
+export function createStaticHandler(source: { assets: AssetMap } | { dir: string }) {
+  const lookup = 'assets' in source ? embeddedLookup(source.assets) : directoryLookup(source.dir)
+  const gzipCache = new Map<string, Uint8Array<ArrayBuffer>>()
+
+  async function respond(req: Request, urlPath: string, file: Blob, status = 200) {
+    const type = file.type || 'application/octet-stream'
+    const headers: Record<string, string> = {
+      ...SECURITY_HEADERS,
+      'Content-Type': type,
+      'Cache-Control': cacheControl(urlPath),
+      Vary: 'Accept-Encoding',
+    }
+
+    const wantsGzip = /\bgzip\b/.test(req.headers.get('accept-encoding') ?? '')
+    if (wantsGzip && COMPRESSIBLE.test(type) && file.size >= MIN_COMPRESS_BYTES) {
+      let gz = gzipCache.get(urlPath)
+      if (!gz) {
+        gz = Bun.gzipSync(new Uint8Array(await file.arrayBuffer())) as Uint8Array<ArrayBuffer>
+        gzipCache.set(urlPath, gz)
+      }
+      return new Response(gz, { status, headers: { ...headers, 'Content-Encoding': 'gzip' } })
+    }
+    return new Response(file, { status, headers })
+  }
+
+  return async function serveStatic(req: Request, url: URL): Promise<Response> {
+    if (req.method !== 'GET' && req.method !== 'HEAD') {
+      return new Response('Method Not Allowed', { status: 405, headers: SECURITY_HEADERS })
+    }
+
+    let pathname: string
+    try {
+      pathname = decodeURIComponent(url.pathname)
+    } catch {
+      return new Response('Bad Request', { status: 400, headers: SECURITY_HEADERS })
+    }
+    if (pathname.includes('\0') || pathname.split('/').includes('..')) {
+      return new Response('Bad Request', { status: 400, headers: SECURITY_HEADERS })
+    }
+
+    for (const [pattern, target] of LEGACY_REDIRECTS) {
+      const match = pattern.exec(pathname)
+      if (match) return Response.redirect(target(match[1]), 301)
+    }
+
+    const candidates = pathname.endsWith('/')
+      ? [`${pathname}index.html`]
+      : [pathname, `${pathname}.html`, `${pathname}/index.html`]
+    for (const candidate of candidates) {
+      const file = await lookup(candidate)
+      if (file) return respond(req, candidate, file)
+    }
+
+    const notFound = await lookup('/404.html')
+    return notFound ? respond(req, '/404.html', notFound, 404) : new Response('Not Found', { status: 404 })
+  }
+}

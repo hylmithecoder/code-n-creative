@@ -31,7 +31,8 @@ const PARTICIPANT_LINKS: { href: string; label: string; icon: IconName }[] = [
 
 const STAFF_LINKS: { href: string; label: string; icon: IconName }[] = [
   { href: '/admin', label: 'Ringkasan', icon: 'space_dashboard' },
-  { href: '/admin/peserta', label: 'Peserta', icon: 'groups' },
+  { href: '/admin/peserta', label: 'Peserta', icon: 'badge' },
+  { href: '/admin/tim', label: 'Tim', icon: 'groups' },
   { href: '/admin/path', label: 'Path', icon: 'route' },
   { href: '/admin/jadwal', label: 'Jadwal', icon: 'calendar_month' },
   { href: '/admin/review', label: 'Review', icon: 'rate_review' },
@@ -127,15 +128,22 @@ const styles = stylex.create({
     display: 'flex',
     alignItems: 'center',
     gap: 10,
-    background: 'none',
-    border: 'none',
-    padding: '4px 8px',
+    paddingBlock: 4,
+    paddingInline: 8,
+    borderWidth: 0,
     borderRadius: radii.md,
+    backgroundColor: {
+      default: 'transparent',
+      ':hover': colors.surfaceRaised,
+    },
+    color: 'inherit',
     cursor: 'pointer',
     textAlign: 'left',
-    transition: 'background-color 120ms ease',
-    ':hover': {
-      backgroundColor: colors.surfaceRaised,
+    transitionProperty: 'background-color',
+    transitionDuration: '120ms',
+    outlineOffset: 2,
+    ':focus-visible': {
+      outline: `2px solid ${colors.sky}`,
     },
   },
   avatar: {
