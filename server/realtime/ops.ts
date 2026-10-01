@@ -200,19 +200,42 @@ export const handlers: Handlers = {
   },
 
   'sessions.list': async (ctx, { scope }) => {
-    const [sessions, exercises, enrollments] = await Promise.all([
+    const [sessions, exercises, enrollments, readings, readingSchedule] = await Promise.all([
       ctx.supabase.from('camp_sessions').select('*').eq('archived', false).order('starts_at'),
       ctx.supabase.from('exercises').select('*').eq('archived', false).order('created_at'),
       scope === 'mine'
         ? ctx.supabase.from('path_enrollments').select('path_id').eq('user_id', ctx.userId)
         : Promise.resolve({ data: [], error: null }),
+      // RLS only returns readings that are already open (or everything for staff).
+      ctx.supabase.from('session_readings').select('session_id, content'),
+      ctx.supabase.rpc('session_reading_schedule'),
     ])
     const pathIds = new Set(unwrap<{ path_id: string }[]>(enrollments).map((e) => e.path_id))
     const allExercises = unwrap<Exercise[]>(exercises)
+    const contentBySession = new Map(
+      unwrap<{ session_id: string; content: string }[]>(readings).map((r) => [r.session_id, r.content])
+    )
+    const openDays = new Map(
+      unwrap<{ session_id: string; open_days: number }[]>(readingSchedule).map((r) => [r.session_id, r.open_days])
+    )
 
     return unwrap<CampSession[]>(sessions)
       .filter((s) => scope === 'all' || s.path_id === null || pathIds.has(s.path_id))
-      .map<SessionWithExercises>((s) => ({ ...s, exercises: allExercises.filter((e) => e.session_id === s.id) }))
+      .map<SessionWithExercises>((s) => {
+        const days = openDays.get(s.id)
+        return {
+          ...s,
+          exercises: allExercises.filter((e) => e.session_id === s.id),
+          reading:
+            days === undefined
+              ? null
+              : {
+                  content: contentBySession.get(s.id) ?? null,
+                  open_days: days,
+                  opens_at: new Date(Date.parse(s.starts_at) - days * 86_400_000).toISOString(),
+                },
+        }
+      })
   },
 
   'submissions.mine': async (ctx) =>
@@ -386,6 +409,30 @@ export const handlers: Handlers = {
 
     done(await ctx.supabase.from('profiles').update(updates).eq('id', ctx.userId))
     ctx.changed('profiles', ctx.userId)
+    return null
+  },
+
+  'session.reading.get': async (ctx, { sessionId }) => {
+    requireStaff(ctx)
+    return unwrap<{ content: string; open_days: number } | null>(
+      await ctx.supabase.from('session_readings').select('content, open_days').eq('session_id', sessionId).maybeSingle()
+    )
+  },
+
+  'session.reading.set': async (ctx, { sessionId, content, openDays }) => {
+    requireStaff(ctx)
+    if (content.length > 50000) throw new OpError('Bacaan maksimal 50.000 karakter.')
+    if (!Number.isInteger(openDays) || openDays < 0 || openDays > 30) throw new OpError('Dibuka H-0 sampai H-30.')
+    done(
+      await ctx.supabase.from('session_readings').upsert({
+        session_id: sessionId,
+        content,
+        open_days: openDays,
+        updated_by: ctx.userId,
+        updated_at: new Date().toISOString(),
+      })
+    )
+    ctx.changed('session_readings')
     return null
   },
 

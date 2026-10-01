@@ -5,7 +5,7 @@ import { exerciseInput, questionSchema, pathInput, sessionInput, type ContentEnt
 import { checked, getContent, listContent, mutateContent, tokenHash } from './learning'
 import { allow, INSECURE_MESSAGE, mcpEndpoint, resourceMetadataUrl } from './oauth'
 import { createAdminClient } from './supabase-admin'
-import type { OpContext } from './realtime/ops'
+import { handlers, type OpContext } from './realtime/ops'
 import type { RealtimeHub } from './realtime/hub'
 
 export async function handleMcp(req: Request, hub: RealtimeHub, viaLocalProxy = false): Promise<Response> {
@@ -53,6 +53,8 @@ export async function handleMcp(req: Request, hub: RealtimeHub, viaLocalProxy = 
     register(`${entity}_update`, 'content', `Edit ${entity}. Baca get terlebih dahulu; kirim seluruh data editable dan version terbaru.`, { id, version: z.number().int().positive(), data: schema, requestId: id }, a => mutateContent(ctx, { entity, action: 'update', ...a }))
     register(`${entity}_delete`, 'content', `Hapus ${entity} kosong. Jika digunakan peserta, arsipkan lewat update.`, { id, version: z.number().int().positive(), requestId: id }, a => mutateContent(ctx, { entity, action: 'delete', ...a }))
   }
+  register('schedule_reading_get', 'content', 'Bacaan pra-pertemuan sebuah jadwal (Markdown) dan berapa hari sebelum sesi ia terbuka.', { sessionId: id }, a => handlers['session.reading.get'](ctx, { sessionId: a.sessionId }), true)
+  register('schedule_reading_set', 'content', 'Atur bacaan pra-pertemuan (Markdown) untuk jadwal. Peserta baru bisa membacanya openDays hari sebelum sesi mulai (default 3 = H-3). Isi kosong menyembunyikan bacaan.', { sessionId: id, content: z.string().max(50000), openDays: z.number().int().min(0).max(30).default(3) }, a => handlers['session.reading.set'](ctx, { sessionId: a.sessionId, content: a.content, openDays: a.openDays }))
   register('exercise_publish', 'content', 'Terbitkan atau sembunyikan latihan secara eksplisit.', { id, version: z.number().int().positive(), published: z.boolean(), requestId: id }, async a => {
     const row = await getContent(ctx, { entity: 'exercise', id: a.id })
     const data = editableExercise(row)

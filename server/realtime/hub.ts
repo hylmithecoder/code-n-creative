@@ -18,6 +18,7 @@ const LIVE_TABLES = new Set<LiveTable>([
   'certificates',
   'team_messages',
   'team_join_requests',
+  'session_readings',
 ])
 
 export interface RealtimeSocketData {

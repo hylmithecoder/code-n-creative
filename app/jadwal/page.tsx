@@ -2,6 +2,7 @@
 
 import React from 'react'
 import Link from 'next/link'
+import Markdown from 'react-markdown'
 import * as stylex from '@stylexjs/stylex'
 import { colors, fonts, radii } from '@/lib/stylex/tokens.stylex'
 import { Badge, SubmissionBadge } from '@/components/Badge'
@@ -13,6 +14,8 @@ import { useLive } from '@/lib/hooks/useLive'
 import { realtime } from '@/lib/realtime/client'
 import { formatDateTime, isPastDue } from '@/lib/camp'
 import type { Profile } from '@/lib/supabase/scheme'
+import type { SessionReading } from '@/lib/realtime/protocol'
+import learning from '@/components/learning.module.css'
 
 const styles = stylex.create({
   list: {
@@ -152,7 +155,63 @@ const styles = stylex.create({
   chevron: {
     color: colors.textMuted,
   },
+  reading: {
+    marginTop: 4,
+    padding: 12,
+    borderWidth: 1,
+    borderStyle: 'solid',
+    borderColor: colors.line,
+    borderRadius: radii.md,
+    fontSize: 14,
+    color: colors.textDim,
+  },
+  readingSummary: {
+    cursor: 'pointer',
+    display: 'flex',
+    alignItems: 'center',
+    gap: 8,
+    fontFamily: fonts.mono,
+    fontSize: 13,
+    color: colors.text,
+  },
+  readingBody: {
+    marginTop: 12,
+  },
+  readingLocked: {
+    display: 'flex',
+    alignItems: 'center',
+    gap: 8,
+    fontFamily: fonts.mono,
+    fontSize: 13,
+    color: colors.textMuted,
+  },
 })
+
+function Reading({ reading, isStaff }: { reading: SessionReading; isStaff: boolean }) {
+  const opensAt = formatDateTime(reading.opens_at)
+  if (reading.content === null) {
+    return (
+      <p {...stylex.props(styles.reading, styles.readingLocked)}>
+        <Icon name="lock" size={16} />
+        Bacaan pra-pertemuan dibuka {opensAt} (H-{reading.open_days})
+      </p>
+    )
+  }
+  const notYetOpen = reading.opens_at > new Date().toISOString()
+  const body = stylex.props(styles.readingBody)
+  return (
+    <details {...stylex.props(styles.reading)}>
+      <summary {...stylex.props(styles.readingSummary)}>
+        <Icon name="edit_note" size={16} />
+        Bacaan pra-pertemuan
+        {isStaff && notYetOpen && ` · peserta bisa baca mulai ${opensAt}`}
+      </summary>
+      <div className={`${learning.markdown} ${body.className ?? ''}`} style={body.style}>
+        <Markdown skipHtml>{reading.content}</Markdown>
+      </div>
+    </details>
+  )
+}
 
 function Schedule({ profile, isStaff }: { profile: Profile; isStaff: boolean }) {
   const state = useLive(
@@ -177,7 +236,7 @@ function Schedule({ profile, isStaff }: { profile: Profile; isStaff: boolean }) 
         pathTitles: new Map(paths.map((p) => [p.id, p.title])),
       }
     },
-    ['camp_sessions', 'exercises', 'learning_paths', 'path_enrollments', 'submissions', 'team_progress', 'team_members'],
+    ['camp_sessions', 'session_readings', 'exercises', 'learning_paths', 'path_enrollments', 'submissions', 'team_progress', 'team_members'],
     [profile.id, isStaff]
   )
 
@@ -236,6 +295,7 @@ function Schedule({ profile, isStaff }: { profile: Profile; isStaff: boolean }) 
                       {s.location}
                     </span>
                   )}
+                  {s.reading && <Reading reading={s.reading} isStaff={isStaff} />}
 
                   {s.exercises.length > 0 && (
                     <ul {...stylex.props(styles.exercises)}>

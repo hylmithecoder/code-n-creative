@@ -16,6 +16,21 @@ import styles from '@/components/learning.module.css'
 import Markdown from 'react-markdown'
 const Editor=dynamic(()=>import('@/components/CodeEditor'),{ssr:false})
 type Question={prompt:string;options:string[];correct:number}
+function ReadingEditor({sessionId}:{sessionId:string}){
+  const [content,setContent]=useState(''),[openDays,setOpenDays]=useState(3),[loaded,setLoaded]=useState(false),[busy,setBusy]=useState(false),[status,setStatus]=useState<{type:'success'|'error';text:string}|null>(null)
+  useEffect(()=>{let live=true;realtime.request('session.reading.get',{sessionId}).then(r=>{if(!live)return;setContent(r?.content??'');setOpenDays(r?.open_days??3);setLoaded(true)}).catch(e=>live&&setStatus({type:'error',text:e instanceof Error?e.message:String(e)}));return()=>{live=false}},[sessionId])
+  async function save(){setBusy(true);setStatus(null);try{await realtime.request('session.reading.set',{sessionId,content,openDays});setStatus({type:'success',text:'Bacaan tersimpan.'})}catch(e){setStatus({type:'error',text:e instanceof Error?e.message:String(e)})}finally{setBusy(false)}}
+  if(!loaded&&!status)return <LoadingState/>
+  return <section className={`${styles.box} ${styles.stack}`}>
+    <h3>Bacaan pra-pertemuan</h3>
+    <p className={styles.muted}>Peserta bisa membaca materi ini mulai H-{openDays} sebelum sesi. Kosongkan untuk menyembunyikan.</p>
+    {status&&<Alert type={status.type}>{status.text}</Alert>}
+    <Field label="Dibuka berapa hari sebelum sesi" inputProps={{type:'number',min:0,max:30,value:openDays,onChange:e=>setOpenDays(Math.max(0,Math.min(30,Number(e.target.value)||0)))}}/>
+    <Field label="Isi bacaan (Markdown)" multiline textareaProps={{rows:8,value:content,onChange:e=>setContent(e.target.value)}}/>
+    <details className={styles.markdown}><summary>Preview bacaan</summary><Markdown skipHtml>{content}</Markdown></details>
+    <div className={styles.row}><Button disabled={busy} onClick={()=>void save()}>{busy?'Menyimpan…':'Simpan bacaan'}</Button></div>
+  </section>
+}
 function localDate(value:unknown){if(!value)return '';const d=new Date(String(value));return new Date(d.getTime()-d.getTimezoneOffset()*60000).toISOString().slice(0,16)}
 function ContentEditor(){
   const params=useSearchParams(),router=useRouter()
@@ -82,6 +97,8 @@ function ContentEditor(){
         {id&&<Button variant="danger" disabled={busy} onClick={()=>setRemove(true)}>Hapus</Button>}
       </div>
     </form>
+    {entity==='schedule'&&id&&<ReadingEditor sessionId={id}/>}
+    {entity==='schedule'&&!id&&<p className={styles.muted}>Simpan jadwal dulu untuk menambahkan bacaan pra-pertemuan.</p>}
     <ConfirmDialog open={remove} title="Hapus konten?" message="Hanya konten tanpa referensi atau aktivitas peserta yang bisa dihapus. Gunakan arsip untuk konten yang sudah digunakan." onCancel={()=>setRemove(false)} onConfirm={()=>{setRemove(false);void save('delete')}}/>
   </Page>
 }

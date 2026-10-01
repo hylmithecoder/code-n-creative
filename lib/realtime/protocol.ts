@@ -42,8 +42,16 @@ export interface TeamJoinRequestItem {
   candidate: MemberProfile
 }
 
+/** Pre-meeting reading; `content` stays null until `opens_at` (RLS-gated). */
+export interface SessionReading {
+  content: string | null
+  open_days: number
+  opens_at: string
+}
+
 export interface SessionWithExercises extends CampSession {
   exercises: Exercise[]
+  reading: SessionReading | null
 }
 
 export interface ExerciseDetail {
@@ -99,6 +107,7 @@ export type LiveTable =
   | 'submissions'
   | 'certificates'
   | 'team_messages'
+  | 'session_readings'
   /** Virtual: a teammate's submission changed (sent only to that team). */
   | 'team_progress'
 
@@ -181,6 +190,8 @@ export interface Ops {
     result: null
   }
   'session.delete': { args: { id: string; version: number }; result: null }
+  'session.reading.get': { args: { sessionId: string }; result: { content: string; open_days: number } | null }
+  'session.reading.set': { args: { sessionId: string; content: string; openDays: number }; result: null }
   'exercise.create': {
     args: {
       sessionId: string
