@@ -17,6 +17,7 @@ const LIVE_TABLES = new Set<LiveTable>([
   'submissions',
   'certificates',
   'team_messages',
+  'team_join_requests',
 ])
 
 export interface RealtimeSocketData {
@@ -136,7 +137,7 @@ export class RealtimeHub {
         t: 'res',
         id,
         ok: false,
-        error: err instanceof OpError ? err.message : 'Terjadi kesalahan di server.',
+        error: err instanceof OpError || /^(content\.|coding\.|mcp\.)/.test(op) ? (err instanceof Error ? err.message : 'Permintaan gagal.') : 'Terjadi kesalahan di server.',
       })
     }
   }

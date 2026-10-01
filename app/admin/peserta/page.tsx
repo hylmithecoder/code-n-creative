@@ -6,7 +6,9 @@ import { colors, fonts } from '@/lib/stylex/tokens.stylex'
 import { Alert } from '@/components/Alert'
 import { Badge } from '@/components/Badge'
 import { Button } from '@/components/Button'
+import { ConfirmDialog } from '@/components/ConfirmDialog'
 import { Field } from '@/components/Field'
+import { Modal } from '@/components/Modal'
 import { Page, PageHeader } from '@/components/Page'
 import { Panel } from '@/components/Panel'
 import { RequireAuth } from '@/components/RequireAuth'
@@ -18,6 +20,10 @@ import { realtime } from '@/lib/realtime/client'
 import { parseRegistrationData } from '@/lib/import'
 import { GitHubIcon } from '@/components/GitHubIcon'
 import { importParticipants, type ImportResult, type ImportRow } from '@/lib/api'
+import type { ParticipantRow } from '@/lib/realtime/protocol'
+import type { Profile } from '@/lib/supabase/scheme'
+
+const PAGE_SIZE = 10
 
 const styles = stylex.create({
   importGrid: {
@@ -61,6 +67,34 @@ const styles = stylex.create({
     display: 'flex',
     flexWrap: 'wrap',
     gap: 4,
+  },
+  form: {
+    display: 'flex',
+    flexDirection: 'column',
+    gap: 14,
+  },
+  formActions: {
+    display: 'flex',
+    justifyContent: 'flex-end',
+    gap: 8,
+  },
+  pager: {
+    display: 'flex',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 12,
+    flexWrap: 'wrap',
+    paddingInline: 16,
+    paddingBlock: 12,
+  },
+  rowActions: {
+    display: 'flex',
+    gap: 4,
+  },
+  pagerButtons: {
+    display: 'flex',
+    alignItems: 'center',
+    gap: 8,
   },
 })
 
@@ -172,8 +206,106 @@ function ImportPanel({ onImported }: { onImported: () => void }) {
   )
 }
 
-function Participants() {
+function EditParticipantModal({ participant, onClose }: { participant: ParticipantRow; onClose: () => void }) {
+  const [fullName, setFullName] = useState(participant.full_name)
+  const [nim, setNim] = useState(participant.nim ?? '')
+  const [institution, setInstitution] = useState(participant.institution)
+  const [githubUrl, setGithubUrl] = useState(participant.github_url ?? '')
+  const [phone, setPhone] = useState(participant.phone ?? '')
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+
+  async function handleSubmit(e: React.FormEvent) {
+    e.preventDefault()
+    setBusy(true)
+    setError(null)
+    try {
+      await realtime.request('participant.update', {
+        id: participant.id,
+        fullName,
+        nim,
+        institution,
+        githubUrl: githubUrl.trim() || null,
+        phone: phone.trim() || null,
+      })
+      onClose()
+    } catch (err) {
+      setError(errorMessage(err))
+      setBusy(false)
+    }
+  }
+
+  return (
+    <Modal open title="Edit peserta" maxWidth={480} onClose={busy ? () => {} : onClose}>
+      {error && <Alert type="error">{error}</Alert>}
+      <form onSubmit={handleSubmit} {...stylex.props(styles.form)}>
+        <Field
+          label="Nama lengkap"
+          icon="badge"
+          inputProps={{ value: fullName, onChange: (e) => setFullName(e.target.value), required: true, disabled: busy }}
+        />
+        <Field
+          label="NIM"
+          icon="key"
+          hint="Dipakai untuk login. Mengubah NIM juga mengubah username login peserta."
+          inputProps={{ value: nim, onChange: (e) => setNim(e.target.value), required: true, disabled: busy }}
+        />
+        <Field
+          label="Institusi"
+          icon="location_on"
+          inputProps={{ value: institution, onChange: (e) => setInstitution(e.target.value), disabled: busy }}
+        />
+        <Field
+          label="Akun GitHub"
+          optional
+          icon="code"
+          inputProps={{
+            value: githubUrl,
+            onChange: (e) => setGithubUrl(e.target.value),
+            placeholder: 'username atau https://github.com/username',
+            disabled: busy,
+          }}
+        />
+        <Field
+          label="No. WhatsApp / Telepon"
+          optional
+          icon="link"
+          inputProps={{ type: 'tel', value: phone, onChange: (e) => setPhone(e.target.value), disabled: busy }}
+        />
+        <div {...stylex.props(styles.formActions)}>
+          <Button variant="secondary" size="sm" type="button" onClick={onClose} disabled={busy}>
+            Batal
+          </Button>
+          <Button type="submit" size="sm" disabled={busy}>
+            {busy ? 'Menyimpan…' : 'Simpan'}
+          </Button>
+        </div>
+      </form>
+    </Modal>
+  )
+}
+
+function Participants({ profile }: { profile: Profile }) {
+  const isAdmin = profile.role === 'admin'
   const [query, setQuery] = useState('')
+  const [page, setPage] = useState(1)
+  const [editing, setEditing] = useState<ParticipantRow | null>(null)
+  const [deleting, setDeleting] = useState<ParticipantRow | null>(null)
+  const [deleteBusy, setDeleteBusy] = useState(false)
+  const [deleteError, setDeleteError] = useState<string | null>(null)
+
+  async function handleDelete() {
+    if (!deleting) return
+    setDeleteBusy(true)
+    setDeleteError(null)
+    try {
+      await realtime.request('participant.delete', { id: deleting.id })
+    } catch (err) {
+      setDeleteError(errorMessage(err))
+    }
+    setDeleteBusy(false)
+    setDeleting(null)
+  }
   const state = useLive(
     () => realtime.request('participants.list'),
     ['profiles', 'teams', 'team_members', 'path_enrollments', 'submissions'],
@@ -184,6 +316,10 @@ function Participants() {
   const rows = (state.data ?? []).filter(
     (p) => !q || p.full_name.toLowerCase().includes(q) || (p.nim ?? '').includes(q) || (p.team ?? '').toLowerCase().includes(q)
   )
+  const pageCount = Math.max(1, Math.ceil(rows.length / PAGE_SIZE))
+  const currentPage = Math.min(page, pageCount)
+  const offset = (currentPage - 1) * PAGE_SIZE
+  const pageRows = rows.slice(offset, offset + PAGE_SIZE)
 
   return (
     <Page>
@@ -197,12 +333,21 @@ function Participants() {
             <Field
               label="Cari"
               icon="search"
-              inputProps={{ type: 'search', placeholder: 'Nama, NIM, atau tim', value: query, onChange: (e) => setQuery(e.target.value) }}
+              inputProps={{
+                type: 'search',
+                placeholder: 'Nama, NIM, atau tim',
+                value: query,
+                onChange: (e) => {
+                  setQuery(e.target.value)
+                  setPage(1)
+                },
+              }}
             />
           </div>
         }
         flush
       >
+        {deleteError && <Alert type="error">{deleteError}</Alert>}
         {state.loading ? (
           <LoadingState />
         ) : state.error ? (
@@ -210,44 +355,110 @@ function Participants() {
         ) : rows.length === 0 ? (
           <EmptyState icon="groups" title={q ? 'Tidak ada yang cocok' : 'Belum ada peserta'} />
         ) : (
-          <Table head={['Nama', 'NIM', 'Institusi', 'Tim', 'Path', 'Lulus', 'Status']}>
-            {rows.map((p) => (
-              <tr key={p.id}>
-                <Td strong>
-                  <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-                    <span>{p.full_name}</span>
-                    {p.github_url && (
-                      <a
-                        href={p.github_url.startsWith('http') ? p.github_url : `https://github.com/${p.github_url.replace(/^@/, '')}`}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        style={{ color: '#60a5fa', display: 'inline-flex', alignItems: 'center' }}
-                        title={`GitHub: ${p.github_url}`}
-                      >
-                        <GitHubIcon size={13} />
-                      </a>
-                    )}
-                  </div>
-                </Td>
-                <Td mono>{p.nim ?? '—'}</Td>
-                <Td>{p.institution}</Td>
-                <Td>{p.team ?? <Badge>Belum ada</Badge>}</Td>
-                <Td>
-                  <span {...stylex.props(styles.tags)}>
-                    {p.paths.length ? p.paths.map((t) => <Badge key={t} tone="brand">{t}</Badge>) : '—'}
-                  </span>
-                </Td>
-                <Td mono>{p.approved}</Td>
-                <Td>{p.must_change_password ? <Badge tone="warning">Belum login</Badge> : <Badge tone="success">Aktif</Badge>}</Td>
-              </tr>
-            ))}
-          </Table>
+          <>
+            <Table head={['No', 'Nama', 'NIM', 'Institusi', 'Tim', 'Path', 'Lulus', 'Status', ...(isAdmin ? [''] : [])]}>
+              {pageRows.map((p, i) => (
+                <tr key={p.id}>
+                  <Td mono>{offset + i + 1}</Td>
+                  <Td strong>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                      <span>{p.full_name}</span>
+                      {p.github_url && (
+                        <a
+                          href={p.github_url.startsWith('http') ? p.github_url : `https://github.com/${p.github_url.replace(/^@/, '')}`}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          style={{ color: '#60a5fa', display: 'inline-flex', alignItems: 'center' }}
+                          title={`GitHub: ${p.github_url}`}
+                        >
+                          <GitHubIcon size={13} />
+                        </a>
+                      )}
+                    </div>
+                  </Td>
+                  <Td mono>{p.nim ?? '—'}</Td>
+                  <Td>{p.institution}</Td>
+                  <Td>{p.team ?? <Badge>Belum ada</Badge>}</Td>
+                  <Td>
+                    <span {...stylex.props(styles.tags)}>
+                      {p.paths.length ? p.paths.map((t) => <Badge key={t} tone="brand">{t}</Badge>) : '—'}
+                    </span>
+                  </Td>
+                  <Td mono>{p.approved}</Td>
+                  <Td>{p.must_change_password ? <Badge tone="warning">Belum login</Badge> : <Badge tone="success">Aktif</Badge>}</Td>
+                  {isAdmin && (
+                    <Td>
+                      <span {...stylex.props(styles.rowActions)}>
+                        <Button variant="ghost" size="sm" icon="edit" onClick={() => setEditing(p)} aria-label={`Edit ${p.full_name}`}>
+                          Edit
+                        </Button>
+                        <Button
+                          variant="danger"
+                          size="sm"
+                          icon="delete"
+                          onClick={() => setDeleting(p)}
+                          aria-label={`Hapus ${p.full_name}`}
+                        />
+                      </span>
+                    </Td>
+                  )}
+                </tr>
+              ))}
+            </Table>
+            <div {...stylex.props(styles.pager)}>
+              <span {...stylex.props(styles.summary)}>
+                {offset + 1}–{offset + pageRows.length} dari {rows.length}
+              </span>
+              <div {...stylex.props(styles.pagerButtons)}>
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  icon="chevron_left"
+                  disabled={currentPage <= 1}
+                  onClick={() => setPage(currentPage - 1)}
+                  aria-label="Halaman sebelumnya"
+                />
+                <span {...stylex.props(styles.summary)}>
+                  Hal {currentPage} / {pageCount}
+                </span>
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  icon="chevron_right"
+                  disabled={currentPage >= pageCount}
+                  onClick={() => setPage(currentPage + 1)}
+                  aria-label="Halaman berikutnya"
+                />
+              </div>
+            </div>
+          </>
         )}
       </Panel>
+      <ConfirmDialog
+        open={deleting !== null}
+        title="Hapus peserta?"
+        message={
+          deleting && (
+            <>
+              Akun <strong>{deleting.full_name}</strong> ({deleting.nim}) beserta semua pengumpulan latihan, enrollment path,
+              dan sertifikatnya akan dihapus permanen.
+              {deleting.team && ' Jika ia ketua tim, posisi ketua pindah ke anggota berikutnya.'}
+            </>
+          )
+        }
+        confirmLabel="Ya, hapus"
+        cancelLabel="Batal"
+        tone="danger"
+        icon="delete"
+        busy={deleteBusy}
+        onCancel={() => setDeleting(null)}
+        onConfirm={handleDelete}
+      />
+      {editing && <EditParticipantModal key={editing.id} participant={editing} onClose={() => setEditing(null)} />}
     </Page>
   )
 }
 
 export default function ParticipantsRoute() {
-  return <RequireAuth staffOnly>{() => <Participants />}</RequireAuth>
+  return <RequireAuth staffOnly>{(profile) => <Participants profile={profile} />}</RequireAuth>
 }

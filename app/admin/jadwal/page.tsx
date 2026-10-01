@@ -19,6 +19,7 @@ import { realtime } from '@/lib/realtime/client'
 import type { SessionWithExercises } from '@/lib/realtime/protocol'
 import { formatDateTime } from '@/lib/camp'
 import type { Exercise, ExerciseType, LearningPath } from '@/lib/supabase/scheme'
+import { WarmupButton } from '@/components/WarmupButton'
 
 const MOBILE = '@media (max-width: 860px)'
 const MAX_OPTIONS = 6
@@ -368,13 +369,15 @@ function SessionCard({ session, pathTitle }: { session: SessionWithExercises; pa
   }
 
   const togglePublish = (e: Exercise) =>
-    execute(() => realtime.request('exercise.setPublished', { id: e.id, published: !e.is_published }))
+    execute(() => realtime.request('exercise.setPublished', { id: e.id, version: e.version, published: !e.is_published }))
 
   return (
     <>
     <Panel
       title={session.title}
       actions={
+        <div {...stylex.props(styles.row)}>
+        <Button variant="ghost" size="sm" href={`/admin/editor?entity=schedule&id=${session.id}`}>Edit</Button>
         <Button
           variant="ghost"
           size="sm"
@@ -383,13 +386,14 @@ function SessionCard({ session, pathTitle }: { session: SessionWithExercises; pa
           onClick={() =>
             setPending({
               title: `Hapus jadwal "${session.title}"?`,
-              message: 'Semua latihan dan pengumpulan di dalamnya ikut terhapus.',
-              action: () => realtime.request('session.delete', { id: session.id }),
+              message: 'Jadwal yang masih berisi latihan tidak dapat dihapus. Gunakan arsip melalui menu Edit.',
+              action: () => realtime.request('session.delete', { id: session.id, version: session.version }),
             })
           }
         >
           <Icon name="delete" size={18} />
         </Button>
+        </div>
       }
     >
       <div {...stylex.props(styles.sessionMeta)}>
@@ -417,11 +421,13 @@ function SessionCard({ session, pathTitle }: { session: SessionWithExercises; pa
                 <span {...stylex.props(styles.exerciseMeta)}>
                   {e.exercise_type === 'quiz'
                     ? `kuis${e.questions_per_attempt ? ` · ${e.questions_per_attempt} soal acak` : ''} · lulus ≥ ${e.pass_score}`
-                    : 'tugas'}
+                    : e.exercise_type === 'coding' ? 'coding interaktif' : 'tugas'}
+                  {!e.counts_for_certificate && ' · pemanasan'}
                   {e.due_at && ` · tenggat ${formatDateTime(e.due_at)}`}
                 </span>
               </span>
               {!e.is_published && <Badge tone="warning">Draft</Badge>}
+              <Button variant="ghost" size="sm" href={`/admin/editor?entity=exercise&id=${e.id}`}>Edit</Button>
               <Button
                 variant="ghost"
                 size="sm"
@@ -439,8 +445,8 @@ function SessionCard({ session, pathTitle }: { session: SessionWithExercises; pa
                 onClick={() =>
                   setPending({
                     title: `Hapus latihan "${e.title}"?`,
-                    message: 'Semua pengumpulan di dalamnya ikut terhapus.',
-                    action: () => realtime.request('exercise.delete', { id: e.id }),
+                    message: 'Latihan yang sudah dikerjakan tidak dapat dihapus. Gunakan arsip melalui menu Edit.',
+                    action: () => realtime.request('exercise.delete', { id: e.id, version: e.version }),
                   })
                 }
               >
@@ -459,9 +465,10 @@ function SessionCard({ session, pathTitle }: { session: SessionWithExercises; pa
         />
       ) : (
         <div>
-          <Button variant="secondary" size="sm" icon="add" onClick={() => setAdding(true)}>
+          <Button variant="secondary" size="sm" icon="add" href={`/admin/editor?entity=exercise&session=${session.id}`}>
             Tambah latihan
           </Button>
+          <WarmupButton sessionId={session.id}/>
         </div>
       )}
     </Panel>
@@ -581,7 +588,8 @@ function AdminSchedule() {
       <PageHeader
         kicker="panitia"
         title="Jadwal & latihan"
-        description="Setiap jadwal bisa punya beberapa latihan: tugas yang dinilai panitia atau kuis yang dinilai otomatis."
+        description="Kelola materi, coding interaktif, tugas, dan kuis dalam setiap jadwal."
+        actions={<Button variant="secondary" href="/admin/konten">Semua konten & arsip</Button>}
       />
       <div {...stylex.props(styles.layout)}>
         <div {...stylex.props(styles.sticky)}>

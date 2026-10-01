@@ -11,6 +11,7 @@ export const ICON_NAMES = [
   'calendar_month',
   'chat',
   'check',
+  'chevron_left',
   'chevron_right',
   'close',
   'code',

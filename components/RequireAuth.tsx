@@ -20,7 +20,7 @@ export function RequireAuth({ staffOnly = false, children }: RequireAuthProps) {
   const redirect = loading
     ? null
     : !profile
-      ? `/masuk?next=${encodeURIComponent(pathname)}`
+      ? `/masuk?next=${encodeURIComponent(pathname + (typeof window === 'undefined' ? '' : window.location.search))}`
       : profile.must_change_password && pathname !== '/ganti-password'
         ? '/ganti-password'
         : staffOnly && !isStaff

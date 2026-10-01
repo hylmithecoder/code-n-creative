@@ -186,6 +186,7 @@ function Schedule({ profile, isStaff }: { profile: Profile; isStaff: boolean }) 
 
   const { sessions, submissions, pathTitles, teamSize, teamPassed } = state.data
   const now = new Date().toISOString()
+  const warmups = sessions.flatMap(s => s.exercises).filter(e => !e.counts_for_certificate)
 
   return (
     <Page>
@@ -194,6 +195,7 @@ function Schedule({ profile, isStaff }: { profile: Profile; isStaff: boolean }) 
         title="Jadwal & latihan"
         description="Jadwal untuk path yang kamu ikuti, ditambah sesi umum untuk semua peserta."
       />
+      {warmups.length > 0 && <p {...stylex.props(styles.desc)}>Kesiapan pemanasan: {warmups.filter(e => submissions.get(e.id)?.status === 'approved').length}/{warmups.length} latihan lulus. Pemanasan ini dicatat terpisah dari syarat sertifikat.</p>}
 
       {sessions.length === 0 ? (
         <EmptyState
@@ -251,7 +253,8 @@ function Schedule({ profile, isStaff }: { profile: Profile; isStaff: boolean }) 
                             <span {...stylex.props(styles.exerciseInfo)}>
                               <span {...stylex.props(styles.exerciseTitle)}>{e.title}</span>
                               <span {...stylex.props(styles.exerciseMeta)}>
-                                {e.exercise_type === 'quiz' ? 'kuis' : 'tugas'}
+                                {e.exercise_type === 'quiz' ? 'kuis' : e.exercise_type === 'coding' ? 'coding interaktif' : 'tugas'}
+                                {!e.counts_for_certificate && ' · pemanasan'}
                                 {e.due_at && ` · ${isPastDue(e) ? 'ditutup' : 'tenggat'} ${formatDateTime(e.due_at)}`}
                               </span>
                             </span>

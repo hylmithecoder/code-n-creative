@@ -36,6 +36,7 @@ const STAFF_LINKS: { href: string; label: string; icon: IconName }[] = [
   { href: '/admin/path', label: 'Path', icon: 'route' },
   { href: '/admin/jadwal', label: 'Jadwal', icon: 'calendar_month' },
   { href: '/admin/review', label: 'Review', icon: 'rate_review' },
+  { href: '/admin/mcp', label: 'Integrasi MCP', icon: 'link' },
 ]
 
 const styles = stylex.create({

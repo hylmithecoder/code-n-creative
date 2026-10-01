@@ -3,6 +3,7 @@ import { createClient, type SupabaseClient } from '@supabase/supabase-js'
 export interface AuthSession {
   userId: string
   isStaff: boolean
+  isAdmin: boolean
   /** Supabase client acting as this user, so Row Level Security applies. */
   supabase: SupabaseClient
 }
@@ -29,6 +30,7 @@ export async function authenticateToken(token: string): Promise<AuthSession> {
   return {
     userId: data.user.id,
     isStaff: profile?.role === 'admin' || profile?.role === 'committee',
+    isAdmin: profile?.role === 'admin',
     supabase,
   }
 }

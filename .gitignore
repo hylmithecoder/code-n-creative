@@ -12,9 +12,13 @@
 
 # testing
 /coverage
+/playwright-report/
+/test-results/
+/supabase/.temp/
 
 # next.js
 /.next/
+/.next-check/
 /out/
 /dist/
 /server/.generated/

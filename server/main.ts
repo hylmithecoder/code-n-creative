@@ -13,6 +13,8 @@ import { createDevProxy, startNextDev, type ProxySocketData } from './dev-proxy'
 import { handleImport } from './http/import'
 import { handleUpload } from './http/upload'
 import { findFreePort, listenWithFallback } from './ports'
+import { handleMcp } from './mcp'
+import { handleOAuth, isLoopback } from './oauth'
 
 type SocketData = RealtimeSocketData | ProxySocketData
 
@@ -53,6 +55,10 @@ export async function start({ dev, assets }: StartOptions) {
 
     async fetch(req, srv) {
       const url = new URL(req.url)
+      const viaLocalProxy = isLoopback(srv.requestIP(req)?.address)
+      if (url.pathname === '/mcp') return handleMcp(req, hub, viaLocalProxy)
+      const oauth = await handleOAuth(req, url, viaLocalProxy)
+      if (oauth) return oauth
 
       if (url.pathname === WS_PATH) {
         const ok = srv.upgrade(req, { data: { kind: 'realtime', session: null, teamId: null } })

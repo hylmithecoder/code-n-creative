@@ -21,6 +21,7 @@ import { realtime } from '@/lib/realtime/client'
 import type { ExerciseDetail } from '@/lib/realtime/protocol'
 import { formatDateTime, isPastDue } from '@/lib/camp'
 import type { Profile } from '@/lib/supabase/scheme'
+import { CodingWorkspace } from '@/components/CodingWorkspace'
 
 const styles = stylex.create({
   meta: {
@@ -317,7 +318,7 @@ function ExercisePage({ profile, id }: { profile: Profile; id: string }) {
   const isQuiz = exercise.exercise_type === 'quiz'
 
   return (
-    <Page narrow>
+    <Page narrow={exercise.exercise_type !== 'coding'}>
       <div>
         <Button variant="ghost" size="sm" icon="arrow_back" href="/jadwal">
           Jadwal
@@ -373,11 +374,13 @@ function ExercisePage({ profile, id }: { profile: Profile; id: string }) {
           </Alert>
         )}
         {submission?.status === 'approved' && (
-          <Alert type="success">Latihan ini sudah lulus dan dihitung untuk sertifikat.</Alert>
+          <Alert type="success">{exercise.counts_for_certificate ? 'Latihan ini sudah lulus dan dihitung untuk sertifikat.' : 'Pemanasan ini sudah lulus. Progres kesiapanmu tercatat.'}</Alert>
         )}
         {isQuiz ? (
           // A new draw (after a failed attempt) gets a fresh form.
           <QuizForm key={state.data.questions.map((q) => q.id).join()} data={state.data} />
+        ) : exercise.exercise_type === 'coding' ? (
+          <CodingWorkspace data={state.data} userId={profile.id} />
         ) : (
           <SubmissionForm data={state.data} />
         )}

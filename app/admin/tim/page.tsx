@@ -446,6 +446,11 @@ function TeamStructure({
         </div>
       }
     >
+      {team.banner_url && (
+        <div style={{ width: '100%', height: 110, borderRadius: radii.md, overflow: 'hidden', marginBottom: 16, border: `1px solid ${colors.line}` }}>
+          <img src={team.banner_url} alt={`Banner ${team.name}`} style={{ width: '100%', height: '100%', objectFit: 'cover', display: 'block' }} />
+        </div>
+      )}
       {team.description && <p {...stylex.props(styles.description)}>{team.description}</p>}
 
       <div {...stylex.props(styles.stats)}>
@@ -536,7 +541,7 @@ function Teams() {
             <span {...stylex.props(styles.summaryValue)}>{inTeam.size}</span> peserta bertim
           </span>
           <span>
-            <span {...stylex.props(styles.summaryValue)}>{withoutTeam.length}</span> belum punya tim
+            <span {...stylex.props(styles.summaryValue)}>{withoutTeam.length}</span> peserta belum punya tim
           </span>
         </div>
         <div {...stylex.props(styles.search)}>

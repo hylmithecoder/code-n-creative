@@ -157,6 +157,7 @@ export const PROJECT_STATUS_LABELS: Record<ProjectStatus, { label: string; color
 export const TEAM_MAX_MEMBERS = 5
 
 export interface LearningPath {
+  version: number
   id: string
   title: string
   slug: string
@@ -172,9 +173,22 @@ export interface Team {
   description: string
   leader_id: string
   image_url?: string | null
+  banner_url?: string | null
   is_open: boolean
   created_at: string
 }
+
+export type TeamJoinRequestStatus = 'pending' | 'approved' | 'rejected'
+
+export interface TeamJoinRequest {
+  id: string
+  team_id: string
+  user_id: string
+  status: TeamJoinRequestStatus
+  created_at: string
+  updated_at: string
+}
+
 
 export interface TeamMessage {
   id: string
@@ -191,6 +205,8 @@ export interface TeamMembership {
 }
 
 export interface CampSession {
+  version: number
+  archived: boolean
   id: string
   title: string
   description: string
@@ -201,9 +217,18 @@ export interface CampSession {
   created_at: string
 }
 
-export type ExerciseType = 'submission' | 'quiz'
+export type ExerciseType = 'submission' | 'quiz' | 'coding'
 
 export interface Exercise {
+  version: number
+  bank_version: number
+  archived: boolean
+  opens_at: string | null
+  material: string
+  coding_mode: 'guided' | 'debugging' | 'project'
+  starter_code: import('@/lib/learning').CodeFiles
+  checklist: string[]
+  counts_for_certificate: boolean
   id: string
   session_id: string
   title: string
@@ -228,6 +253,8 @@ export interface QuizQuestion {
 export type SubmissionStatus = 'submitted' | 'approved' | 'revision' | 'rejected'
 
 export interface Submission {
+  code: import('@/lib/learning').CodeFiles | null
+  exercise_snapshot: Record<string, unknown> | null
   id: string
   exercise_id: string
   user_id: string

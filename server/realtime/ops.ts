@@ -14,6 +14,7 @@ import type {
   ParticipantRow,
   ReviewItem,
   SessionWithExercises,
+  TeamJoinRequestItem,
   TeamMessageItem,
   TeamProgress,
   TeamWithMembers,
@@ -29,10 +30,16 @@ import type {
   Team,
 } from '@/lib/supabase/scheme'
 
+import { NIM_PATTERN, nimToEmail } from '@/lib/auth/nim'
+import { createAdminClient } from '../supabase-admin'
+import * as learning from '../learning'
+import * as oauth from '../oauth'
+
 export interface OpContext {
   supabase: SupabaseClient
   userId: string
   isStaff: boolean
+  isAdmin: boolean
   /** Report a change; used only when the Postgres change feed is unavailable. */
   changed: (table: LiveTable, owner?: string | null) => void
 }
@@ -56,6 +63,18 @@ function requireStaff(ctx: OpContext) {
   if (!ctx.isStaff) throw new OpError('Hanya panitia yang boleh melakukan ini.')
 }
 
+function requireAdmin(ctx: OpContext) {
+  if (!ctx.isAdmin) throw new OpError('Hanya admin yang boleh melakukan ini.')
+}
+
+function normalizeGithub(githubUrl: string | null) {
+  let g = githubUrl ? githubUrl.trim() : null
+  if (g && !g.startsWith('http://') && !g.startsWith('https://')) {
+    g = `https://github.com/${g.replace(/^@/, '')}`
+  }
+  return g || null
+}
+
 async function listTeams(supabase: SupabaseClient): Promise<TeamWithMembers[]> {
   const [teams, members] = await Promise.all([
     supabase.from('teams').select('*').order('created_at'),
@@ -64,6 +83,7 @@ async function listTeams(supabase: SupabaseClient): Promise<TeamWithMembers[]> {
   const rows = unwrap<{ team_id: string; joined_at: string; profile: MemberProfile }[]>(members)
   return unwrap<Team[]>(teams).map((team) => ({
     ...team,
+    banner_url: team.banner_url || '/Banner.png',
     members: rows
       .filter((m) => m.team_id === team.id)
       .sort((a, b) => a.joined_at.localeCompare(b.joined_at))
@@ -78,9 +98,70 @@ async function count(query: PromiseLike<{ count: number | null; error: { message
 }
 
 export const handlers: Handlers = {
+  'content.list': learning.listContent,
+  'content.get': learning.getContent,
+  'content.mutate': learning.mutateContent,
+  'coding.draft': learning.getDraft,
+  'coding.save': learning.saveDraft,
+  'coding.submit': async (ctx, args) => { await learning.saveDraft(ctx, args, true); return null },
+  'mcp.clients': oauth.listClients,
+  'mcp.createClient': oauth.createClient,
+  'mcp.revokeClient': oauth.revokeClient,
+  'mcp.oauth.describe': oauth.describeAuthorization,
+  'mcp.oauth.approve': oauth.approveAuthorization,
+  'mcp.oauth.deny': oauth.denyAuthorization,
   // ---- reads -----------------------------------------------------------
 
   'teams.list': (ctx) => listTeams(ctx.supabase),
+
+  'team.requests.list': async (ctx, { teamId }): Promise<TeamJoinRequestItem[]> => {
+    if (!ctx.isStaff) {
+      const { data: team } = await ctx.supabase
+        .from('teams')
+        .select('leader_id')
+        .eq('id', teamId)
+        .maybeSingle()
+      if (!team || team.leader_id !== ctx.userId) {
+        throw new OpError('Hanya ketua tim yang boleh melihat permohonan bergabung.')
+      }
+    }
+
+    const { data, error } = await ctx.supabase
+      .from('team_join_requests')
+      .select('id, team_id, user_id, status, created_at, candidate:profiles!team_join_requests_user_id_fkey(id, full_name, nim, institution, avatar_url, github_url)')
+      .eq('team_id', teamId)
+      .eq('status', 'pending')
+      .order('created_at', { ascending: true })
+
+    if (error) throw new OpError(error.message)
+    type Row = {
+      id: string
+      team_id: string
+      user_id: string
+      status: string
+      created_at: string
+      candidate: MemberProfile | MemberProfile[]
+    }
+    return ((data || []) as unknown as Row[]).map((r) => ({
+      id: r.id,
+      team_id: r.team_id,
+      user_id: r.user_id,
+      status: r.status,
+      created_at: r.created_at,
+      candidate: Array.isArray(r.candidate) ? r.candidate[0] : r.candidate,
+    }))
+  },
+
+  'team.myRequests': async (ctx) => {
+    const { data, error } = await ctx.supabase
+      .from('team_join_requests')
+      .select('team_id')
+      .eq('user_id', ctx.userId)
+      .eq('status', 'pending')
+
+    if (error) throw new OpError(error.message)
+    return (data || []).map((r: { team_id: string }) => r.team_id)
+  },
 
   'team.messages.list': async (ctx, { teamId }) => {
     if (!ctx.isStaff) {
@@ -120,8 +201,8 @@ export const handlers: Handlers = {
 
   'sessions.list': async (ctx, { scope }) => {
     const [sessions, exercises, enrollments] = await Promise.all([
-      ctx.supabase.from('camp_sessions').select('*').order('starts_at'),
-      ctx.supabase.from('exercises').select('*').order('created_at'),
+      ctx.supabase.from('camp_sessions').select('*').eq('archived', false).order('starts_at'),
+      ctx.supabase.from('exercises').select('*').eq('archived', false).order('created_at'),
       scope === 'mine'
         ? ctx.supabase.from('path_enrollments').select('path_id').eq('user_id', ctx.userId)
         : Promise.resolve({ data: [], error: null }),
@@ -189,7 +270,7 @@ export const handlers: Handlers = {
           '*, profile:profiles!submissions_user_id_fkey(full_name, nim), exercise:exercises!inner(title, exercise_type, session:camp_sessions(title))'
         )
         .eq('status', status)
-        .eq('exercise.exercise_type', 'submission')
+        .in('exercise.exercise_type', ['submission', 'coding'])
         .order('submitted_at', { ascending: status === 'submitted' })
         .limit(100)
     )
@@ -242,21 +323,29 @@ export const handlers: Handlers = {
 
   // ---- writes ----------------------------------------------------------
 
-  'team.create': async (ctx, { name, description, imageUrl }) => {
+  'team.create': async (ctx, { name, description, imageUrl, bannerUrl }) => {
     const id = unwrap<string>(
       await ctx.supabase.rpc('create_team', {
         p_name: name,
         p_description: description,
         p_image_url: imageUrl ?? null,
+        p_banner_url: bannerUrl ?? '/Banner.png',
       })
     )
     ctx.changed('teams')
     ctx.changed('team_members', ctx.userId)
+    ctx.changed('team_join_requests')
     return id
   },
 
   'team.setImage': async (ctx, { imageUrl }) => {
     done(await ctx.supabase.rpc('set_team_image', { p_image_url: imageUrl }))
+    ctx.changed('teams')
+    return null
+  },
+
+  'team.setBanner': async (ctx, { bannerUrl }) => {
+    done(await ctx.supabase.rpc('set_team_banner', { p_banner_url: bannerUrl }))
     ctx.changed('teams')
     return null
   },
@@ -292,13 +381,7 @@ export const handlers: Handlers = {
   'profile.update': async (ctx, { fullName, githubUrl, phone }) => {
     const updates: Record<string, unknown> = {}
     if (fullName !== undefined) updates.full_name = fullName.trim()
-    if (githubUrl !== undefined) {
-      let g = githubUrl ? githubUrl.trim() : null
-      if (g && !g.startsWith('http://') && !g.startsWith('https://')) {
-        g = `https://github.com/${g.replace(/^@/, '')}`
-      }
-      updates.github_url = g || null
-    }
+    if (githubUrl !== undefined) updates.github_url = normalizeGithub(githubUrl)
     if (phone !== undefined) updates.phone = phone ? phone.trim() : null
 
     done(await ctx.supabase.from('profiles').update(updates).eq('id', ctx.userId))
@@ -306,9 +389,101 @@ export const handlers: Handlers = {
     return null
   },
 
+  'participant.update': async (ctx, args) => {
+    requireAdmin(ctx)
+    const fullName = args.fullName.trim()
+    const nim = args.nim.trim()
+    if (!fullName) throw new OpError('Nama tidak boleh kosong.')
+    if (!NIM_PATTERN.test(nim)) throw new OpError('NIM harus 4–20 huruf/angka.')
+
+    const current = unwrap<Pick<Profile, 'nim' | 'email' | 'role'> | null>(
+      await ctx.supabase.from('profiles').select('nim, email, role').eq('id', args.id).maybeSingle()
+    )
+    if (!current || current.role !== 'participant') throw new OpError('Peserta tidak ditemukan.')
+
+    const updates: Record<string, unknown> = {
+      full_name: fullName,
+      institution: args.institution.trim() || 'Politeknik Negeri Medan',
+      github_url: normalizeGithub(args.githubUrl),
+      phone: args.phone?.trim() || null,
+    }
+
+    // Peserta login dengan NIM → email sintetis; ganti NIM berarti ganti email login juga.
+    const syncEmail = nim !== current.nim && current.email === nimToEmail(current.nim ?? '')
+    if (nim !== current.nim) {
+      const taken = unwrap<{ id: string }[]>(
+        await ctx.supabase.from('profiles').select('id').eq('nim', nim).neq('id', args.id).limit(1)
+      )
+      if (taken.length) throw new OpError(`NIM ${nim} sudah dipakai peserta lain.`)
+      updates.nim = nim
+    }
+
+    if (syncEmail) {
+      const email = nimToEmail(nim)
+      const { error } = await createAdminClient().auth.admin.updateUserById(args.id, { email, email_confirm: true })
+      if (error) throw new OpError(error.message)
+      updates.email = email
+    }
+
+    const { error } = await ctx.supabase.from('profiles').update(updates).eq('id', args.id)
+    if (error) {
+      if (syncEmail) await createAdminClient().auth.admin.updateUserById(args.id, { email: current.email, email_confirm: true })
+      throw new OpError(error.message)
+    }
+    ctx.changed('profiles', args.id)
+    return null
+  },
+
+  'participant.delete': async (ctx, { id }) => {
+    requireAdmin(ctx)
+    const target = unwrap<Pick<Profile, 'role'> | null>(
+      await ctx.supabase.from('profiles').select('role').eq('id', id).maybeSingle()
+    )
+    if (!target || target.role !== 'participant') throw new OpError('Peserta tidak ditemukan.')
+
+    const admin = createAdminClient()
+    // teams.leader_id cascades on delete: hand the team to the next member first so it survives.
+    const led = unwrap<{ id: string } | null>(await admin.from('teams').select('id').eq('leader_id', id).maybeSingle())
+    if (led) {
+      const next = unwrap<{ user_id: string } | null>(
+        await admin
+          .from('team_members')
+          .select('user_id')
+          .eq('team_id', led.id)
+          .neq('user_id', id)
+          .order('joined_at')
+          .limit(1)
+          .maybeSingle()
+      )
+      if (next) done(await admin.from('teams').update({ leader_id: next.user_id }).eq('id', led.id))
+    }
+
+    // Deleting the auth user cascades to the profile and everything that references it.
+    const { error } = await admin.auth.admin.deleteUser(id)
+    if (error) throw new OpError(error.message)
+    ctx.changed('profiles', id)
+    ctx.changed('teams')
+    ctx.changed('team_members', id)
+    return null
+  },
+
   'team.join': async (ctx, { teamId }) => {
-    done(await ctx.supabase.rpc('join_team', { p_team_id: teamId }))
-    ctx.changed('team_members', ctx.userId)
+    done(await ctx.supabase.rpc('request_join_team', { p_team_id: teamId }))
+    ctx.changed('team_join_requests')
+    return null
+  },
+
+  'team.cancelJoin': async (ctx, { teamId }) => {
+    done(await ctx.supabase.rpc('cancel_join_team', { p_team_id: teamId }))
+    ctx.changed('team_join_requests')
+    return null
+  },
+
+  'team.request.respond': async (ctx, { requestId, accept }) => {
+    done(await ctx.supabase.rpc('respond_join_request', { p_request_id: requestId, p_accept: accept }))
+    ctx.changed('teams')
+    ctx.changed('team_members')
+    ctx.changed('team_join_requests')
     return null
   },
 
@@ -338,30 +513,22 @@ export const handlers: Handlers = {
   },
 
   'path.create': async (ctx, { title, slug, description, minExercises }) => {
-    requireStaff(ctx)
-    done(
-      await ctx.supabase
-        .from('learning_paths')
-        .insert({ title, slug, description, min_exercises_for_certificate: minExercises })
-    )
-    ctx.changed('learning_paths')
+    await learning.legacyMutation(ctx, 'path', 'create', { title, slug, description, min_exercises_for_certificate: minExercises })
     return null
   },
 
-  'path.update': async (ctx, { id, minExercises, isActive }) => {
+  'path.update': async (ctx, { id, version, minExercises, isActive }) => {
     requireStaff(ctx)
     const values: Partial<LearningPath> = {}
     if (minExercises !== undefined) values.min_exercises_for_certificate = minExercises
     if (isActive !== undefined) values.is_active = isActive
-    done(await ctx.supabase.from('learning_paths').update(values).eq('id', id))
-    ctx.changed('learning_paths')
+    await learning.legacyMutation(ctx, 'path', 'update', values, id, version)
     return null
   },
 
   'session.create': async (ctx, args) => {
     requireStaff(ctx)
-    done(
-      await ctx.supabase.from('camp_sessions').insert({
+    await learning.legacyMutation(ctx, 'schedule', 'create', {
         title: args.title,
         path_id: args.pathId,
         starts_at: args.startsAt,
@@ -369,89 +536,32 @@ export const handlers: Handlers = {
         location: args.location,
         description: args.description,
       })
-    )
-    ctx.changed('camp_sessions')
     return null
   },
 
-  'session.delete': async (ctx, { id }) => {
+  'session.delete': async (ctx, { id, version }) => {
     requireStaff(ctx)
-    done(await ctx.supabase.from('camp_sessions').delete().eq('id', id))
-    ctx.changed('camp_sessions')
-    ctx.changed('exercises')
+    await learning.legacyMutation(ctx, 'schedule', 'delete', {}, id, version)
     return null
   },
 
   'exercise.create': async (ctx, args) => {
-    requireStaff(ctx)
-    const s = ctx.supabase
-    const isQuiz = args.type === 'quiz'
-    if (isQuiz && args.questions.length === 0) throw new OpError('Kuis butuh minimal satu soal.')
-    const perAttempt = isQuiz ? args.questionsPerAttempt : null
-    if (perAttempt !== null && (perAttempt < 1 || perAttempt > args.questions.length)) {
-      throw new OpError(`Soal per peserta harus antara 1 dan ${args.questions.length}.`)
-    }
-
-    const exercise = unwrap<{ id: string }>(
-      await s
-        .from('exercises')
-        .insert({
-          session_id: args.sessionId,
-          title: args.title,
-          instructions: args.instructions,
-          exercise_type: args.type,
-          due_at: args.dueAt,
-          pass_score: args.passScore,
-          questions_per_attempt: perAttempt,
-          // Quizzes stay hidden until their questions and answer keys are saved.
-          is_published: !isQuiz,
-        })
-        .select('id')
-        .single()
-    )
-
-    if (isQuiz) {
-      try {
-        const inserted = unwrap<{ id: string; position: number }[]>(
-          await s
-            .from('quiz_questions')
-            .insert(
-              args.questions.map((q, i) => ({
-                exercise_id: exercise.id,
-                position: i,
-                prompt: q.prompt.trim(),
-                options: q.options.map((o) => o.trim()),
-              }))
-            )
-            .select('id, position')
-        )
-        done(
-          await s.from('quiz_answer_keys').insert(
-            inserted.map((row) => ({ question_id: row.id, correct_index: args.questions[row.position].correct }))
-          )
-        )
-        done(await s.from('exercises').update({ is_published: true }).eq('id', exercise.id))
-      } catch (err) {
-        await s.from('exercises').delete().eq('id', exercise.id)
-        throw err
-      }
-    }
-
-    ctx.changed('exercises')
+    const exercise = await learning.legacyMutation(ctx, 'exercise', 'create', {
+      session_id: args.sessionId, title: args.title, instructions: args.instructions, exercise_type: args.type,
+      due_at: args.dueAt, pass_score: args.passScore, questions_per_attempt: args.questionsPerAttempt, questions: args.questions,
+    })
     return exercise.id
   },
 
-  'exercise.setPublished': async (ctx, { id, published }) => {
+  'exercise.setPublished': async (ctx, { id, version, published }) => {
     requireStaff(ctx)
-    done(await ctx.supabase.from('exercises').update({ is_published: published }).eq('id', id))
-    ctx.changed('exercises')
+    await learning.legacyMutation(ctx, 'exercise', 'update', { is_published: published }, id, version)
     return null
   },
 
-  'exercise.delete': async (ctx, { id }) => {
+  'exercise.delete': async (ctx, { id, version }) => {
     requireStaff(ctx)
-    done(await ctx.supabase.from('exercises').delete().eq('id', id))
-    ctx.changed('exercises')
+    await learning.legacyMutation(ctx, 'exercise', 'delete', {}, id, version)
     return null
   },
 
@@ -475,21 +585,11 @@ export const handlers: Handlers = {
     return { score: Number(rows[0]?.score ?? 0), passed: Boolean(rows[0]?.passed) }
   },
 
-  'review.set': async (ctx, { submissionId, status, feedback }) => {
+  'review.set': async (ctx, { submissionId, status, feedback, expectedSubmittedAt, requestId }) => {
     requireStaff(ctx)
     if (status === 'revision' && !feedback.trim()) throw new OpError('Tulis catatan revisi untuk peserta.')
     const row = unwrap<{ user_id: string }>(
-      await ctx.supabase
-        .from('submissions')
-        .update({
-          status,
-          feedback: feedback.trim() || null,
-          reviewed_by: ctx.userId,
-          reviewed_at: new Date().toISOString(),
-        })
-        .eq('id', submissionId)
-        .select('user_id')
-        .single()
+      await ctx.supabase.rpc('camp_review', { p_id: submissionId, p_status: status, p_feedback: feedback, p_submitted: expectedSubmittedAt, p_actor: ctx.userId, p_request: requestId })
     )
     ctx.changed('submissions', row.user_id)
     return null

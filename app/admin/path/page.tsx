@@ -93,7 +93,7 @@ function PathRow({ path, first }: { path: LearningPath; first: boolean }) {
     setBusy(true)
     setError(null)
     try {
-      await realtime.request('path.update', { id: path.id, ...values })
+      await realtime.request('path.update', { id: path.id, version: path.version, ...values })
     } catch (err) {
       setError(errorMessage(err))
     }
@@ -114,6 +114,7 @@ function PathRow({ path, first }: { path: LearningPath; first: boolean }) {
       {path.description && <p {...stylex.props(styles.desc)}>{path.description}</p>}
       {error && <Alert type="error">{error}</Alert>}
       <div {...stylex.props(styles.controls)}>
+        <Button variant="secondary" size="sm" href={`/admin/editor?entity=path&id=${path.id}`}>Edit lengkap</Button>
         <div {...stylex.props(styles.minField)}>
           <Field
             label="Syarat sertifikat"

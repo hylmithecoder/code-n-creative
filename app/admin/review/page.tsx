@@ -17,6 +17,7 @@ import { realtime } from '@/lib/realtime/client'
 import type { ReviewItem } from '@/lib/realtime/protocol'
 import { formatDateTime } from '@/lib/camp'
 import type { SubmissionStatus } from '@/lib/supabase/scheme'
+import { CodePreview } from '@/components/CodePreview'
 
 const FILTERS: { status: SubmissionStatus; label: string }[] = [
   { status: 'submitted', label: 'Menunggu' },
@@ -128,7 +129,7 @@ function ReviewCard({ item }: { item: ReviewItem }) {
     setSaving(true)
     setError(null)
     try {
-      await realtime.request('review.set', { submissionId: item.id, status, feedback })
+      await realtime.request('review.set', { submissionId: item.id, status, feedback, expectedSubmittedAt: item.submitted_at, requestId: crypto.randomUUID() })
     } catch (err) {
       setError(errorMessage(err))
     }
@@ -158,6 +159,11 @@ function ReviewCard({ item }: { item: ReviewItem }) {
         </a>
       )}
       {item.content && <div {...stylex.props(styles.content)}>{item.content}</div>}
+      {item.code && <>
+        {item.exercise_snapshot && <div {...stylex.props(styles.content)}>Instruksi saat dikumpulkan: {String(item.exercise_snapshot.instructions ?? '')}</div>}
+        {(['html','css','js'] as const).map(language => <details key={language}><summary>{language.toUpperCase()}</summary><pre {...stylex.props(styles.content)}>{item.code![language]}</pre></details>)}
+        <CodePreview code={item.code}/>
+      </>}
 
       {error && <Alert type="error">{error}</Alert>}
       <Field

@@ -33,6 +33,15 @@ export interface TeamMessageItem {
   sender: MemberProfile
 }
 
+export interface TeamJoinRequestItem {
+  id: string
+  team_id: string
+  user_id: string
+  status: string
+  created_at: string
+  candidate: MemberProfile
+}
+
 export interface SessionWithExercises extends CampSession {
   exercises: Exercise[]
 }
@@ -83,6 +92,7 @@ export type LiveTable =
   | 'path_enrollments'
   | 'teams'
   | 'team_members'
+  | 'team_join_requests'
   | 'camp_sessions'
   | 'exercises'
   | 'quiz_questions'
@@ -94,8 +104,28 @@ export type LiveTable =
 
 /** Every operation the WebSocket accepts: arguments and result. */
 export interface Ops {
+  'content.list': { args: { entity: import('@/lib/learning').ContentEntity; search?: string; offset?: number; limit?: number }; result: import('@/lib/learning').ContentRow[] }
+  'content.get': { args: { entity: import('@/lib/learning').ContentEntity; id: string }; result: import('@/lib/learning').ContentRow }
+  'content.mutate': { args: import('@/lib/learning').ContentMutation; result: import('@/lib/learning').ContentRow }
+  'coding.draft': { args: { exerciseId: string }; result: import('@/lib/learning').CodingDraft | null }
+  'coding.save': { args: { exerciseId: string; code: import('@/lib/learning').CodeFiles; version: number }; result: import('@/lib/learning').CodingDraft }
+  'coding.submit': { args: { exerciseId: string; code: import('@/lib/learning').CodeFiles; version: number }; result: null }
+  'mcp.clients': { args: void; result: import('@/lib/learning').McpClientInfo[] }
+  'mcp.createClient': {
+    args: { name: string; redirectUris: string[]; scopes: import('@/lib/learning').McpScope[] }
+    result: { clientId: string; clientSecret: string }
+  }
+  'mcp.revokeClient': { args: { id: string }; result: null }
+  'mcp.oauth.describe': {
+    args: { params: Record<string, string> }
+    result: { clientName: string; scopes: import('@/lib/learning').McpScope[]; redirectUri: string; pinned: boolean }
+  }
+  'mcp.oauth.approve': { args: { params: Record<string, string> }; result: { redirect: string } }
+  'mcp.oauth.deny': { args: { params: Record<string, string> }; result: { redirect: string } }
   // ---- reads -----------------------------------------------------------
   'teams.list': { args: void; result: TeamWithMembers[] }
+  'team.requests.list': { args: { teamId: string }; result: TeamJoinRequestItem[] }
+  'team.myRequests': { args: void; result: string[] }
   'team.messages.list': { args: { teamId: string }; result: TeamMessageItem[] }
   'paths.list': { args: { activeOnly: boolean }; result: LearningPath[] }
   'progress.mine': { args: void; result: PathProgress[] }
@@ -108,24 +138,35 @@ export interface Ops {
   'team.progress': { args: void; result: TeamProgress | null }
 
   // ---- writes ----------------------------------------------------------
-  'team.create': { args: { name: string; description: string; imageUrl?: string | null }; result: string }
+  'team.create': {
+    args: { name: string; description: string; imageUrl?: string | null; bannerUrl?: string | null }
+    result: string
+  }
   'team.join': { args: { teamId: string }; result: null }
+  'team.cancelJoin': { args: { teamId: string }; result: null }
+  'team.request.respond': { args: { requestId: string; accept: boolean }; result: null }
   'team.leave': { args: void; result: null }
   'team.removeMember': { args: { userId: string }; result: null }
   'team.setOpen': { args: { isOpen: boolean }; result: null }
   'team.setImage': { args: { imageUrl: string | null }; result: null }
+  'team.setBanner': { args: { bannerUrl: string | null }; result: null }
   'team.message.send': { args: { teamId: string; message: string }; result: TeamMessageItem }
   'profile.update': {
     args: { fullName?: string; githubUrl?: string | null; phone?: string | null }
     result: null
   }
+  'participant.update': {
+    args: { id: string; fullName: string; nim: string; institution: string; githubUrl: string | null; phone: string | null }
+    result: null
+  }
+  'participant.delete': { args: { id: string }; result: null }
   'path.enroll': { args: { pathId: string }; result: null }
   'path.create': {
     args: { title: string; slug: string; description: string; minExercises: number }
     result: null
   }
   'path.update': {
-    args: { id: string; minExercises?: number; isActive?: boolean }
+    args: { id: string; version: number; minExercises?: number; isActive?: boolean }
     result: null
   }
   'session.create': {
@@ -139,7 +180,7 @@ export interface Ops {
     }
     result: null
   }
-  'session.delete': { args: { id: string }; result: null }
+  'session.delete': { args: { id: string; version: number }; result: null }
   'exercise.create': {
     args: {
       sessionId: string
@@ -153,15 +194,15 @@ export interface Ops {
     }
     result: string
   }
-  'exercise.setPublished': { args: { id: string; published: boolean }; result: null }
-  'exercise.delete': { args: { id: string }; result: null }
+  'exercise.setPublished': { args: { id: string; version: number; published: boolean }; result: null }
+  'exercise.delete': { args: { id: string; version: number }; result: null }
   'exercise.submit': { args: { exerciseId: string; content: string; linkUrl: string }; result: null }
   'quiz.submit': {
     args: { exerciseId: string; answers: Record<string, number> }
     result: { score: number; passed: boolean }
   }
   'review.set': {
-    args: { submissionId: string; status: SubmissionStatus; feedback: string }
+    args: { submissionId: string; status: SubmissionStatus; feedback: string; expectedSubmittedAt: string; requestId: string }
     result: null
   }
   'certificate.claim': { args: { pathId: string }; result: Certificate['id'] }
