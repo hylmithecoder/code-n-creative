@@ -3,11 +3,12 @@ import { useEffect, useRef, useState } from 'react'
 import dynamic from 'next/dynamic'
 import Markdown from 'react-markdown'
 import { realtime } from '@/lib/realtime/client'
-import { codeSchema, type CodeFiles } from '@/lib/learning'
+import { codeSchema, fileLabel, RUNTIME_FILES, type CodeFiles, type CodeLanguage } from '@/lib/learning'
 import type { ExerciseDetail } from '@/lib/realtime/protocol'
 import { Button } from './Button'
 import { Alert } from './Alert'
 import { CodePreview } from './CodePreview'
+import { SandboxRunner } from './SandboxRunner'
 import { ConfirmDialog } from './ConfirmDialog'
 import { isPastDue } from '@/lib/camp'
 import styles from './learning.module.css'
@@ -16,7 +17,9 @@ const Editor=dynamic(()=>import('./CodeEditor'),{ssr:false})
 export function CodingWorkspace({data,userId}:{data:ExerciseDetail;userId:string}) {
   const ex=data.exercise
   const [code,setCode]=useState<CodeFiles>(ex.starter_code)
-  const [language,setLanguage]=useState<keyof CodeFiles>('html')
+  const runtime=ex.runtime??'web'
+  const files=RUNTIME_FILES[runtime]
+  const [language,setLanguage]=useState<CodeLanguage>(files[0])
   const [tab,setTab]=useState('editor')
   const [status,setStatus]=useState('Memuat draft…')
   const [ready,setReady]=useState(false)
@@ -86,11 +89,11 @@ export function CodingWorkspace({data,userId}:{data:ExerciseDetail;userId:string
     <section className={`${styles.markdown} ${tab!=='materi'?styles.mobileHidden:''}`}><Markdown skipHtml>{ex.material}</Markdown>{ex.checklist.length>0&&<><h3>Target latihan</h3><ul>{ex.checklist.map((s,i)=><li key={i}>{s}</li>)}</ul></>}</section>
     <div className={styles.grid}>
       <section className={`${styles.stack} ${tab!=='editor'?styles.mobileHidden:''}`}>
-        <div className={styles.row}>{(['html','css','js'] as const).map(l=><Button key={l} variant={l===language?'primary':'ghost'} onClick={()=>setLanguage(l)}>{l.toUpperCase()}</Button>)}</div>
-        <Editor language={language} value={code[language]} readOnly={!ready||locked} onChange={text=>change({...current.current,[language]:text})}/>
+        <div className={styles.row}>{files.map(l=><Button key={l} variant={l===language?'primary':'ghost'} onClick={()=>setLanguage(l)}>{fileLabel(l,runtime)}</Button>)}</div>
+        <Editor language={language} value={code[language]??''} readOnly={!ready||locked} onChange={text=>change({...current.current,[language]:text})}/>
         <div className={styles.row}><Button variant="secondary" disabled={locked||!ready||busy} onClick={()=>setReset(true)}>Reset ke kode awal</Button><Button disabled={locked||!ready||busy||blocked} onClick={()=>void persist(true)}>Kumpulkan</Button></div>
       </section>
-      <div className={tab!=='preview'?styles.mobileHidden:''}><CodePreview code={code}/></div>
+      <div className={tab!=='preview'?styles.mobileHidden:''}>{runtime==='web'?<CodePreview code={code}/>:<SandboxRunner runtime={runtime} code={code}/>}</div>
     </div>
     <ConfirmDialog open={reset} title="Reset kode?" message="Kode di editor akan diganti dengan kode awal latihan." onCancel={()=>setReset(false)} onConfirm={()=>{change(ex.starter_code);setReset(false)}}/>
   </div>

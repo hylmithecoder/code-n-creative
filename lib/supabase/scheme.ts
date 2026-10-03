@@ -226,6 +226,7 @@ export interface Exercise {
   opens_at: string | null
   material: string
   coding_mode: 'guided' | 'debugging' | 'project'
+  runtime: import('@/lib/learning').CodeRuntime
   starter_code: import('@/lib/learning').CodeFiles
   checklist: string[]
   counts_for_certificate: boolean

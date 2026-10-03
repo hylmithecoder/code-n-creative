@@ -1,11 +1,12 @@
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
 import { WebStandardStreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js'
 import { z } from 'zod'
-import { exerciseInput, questionSchema, pathInput, sessionInput, type ContentEntity, type McpScope } from '@/lib/learning'
+import { exerciseInput, questionSchema, pathInput, sandboxRunInput, sessionInput, type ContentEntity, type McpScope } from '@/lib/learning'
 import { checked, getContent, listContent, mutateContent, tokenHash } from './learning'
 import { allow, INSECURE_MESSAGE, mcpEndpoint, resourceMetadataUrl } from './oauth'
 import { createAdminClient } from './supabase-admin'
 import { handlers, type OpContext } from './realtime/ops'
+import { sandbox } from './sandbox/manager'
 import type { RealtimeHub } from './realtime/hub'
 
 export async function handleMcp(req: Request, hub: RealtimeHub, viaLocalProxy = false): Promise<Response> {
@@ -32,7 +33,7 @@ export async function handleMcp(req: Request, hub: RealtimeHub, viaLocalProxy = 
   const server = new McpServer({ name: 'trpl-coding-camp', version: '1.0.0' })
   function register<S extends z.ZodRawShape>(name: string, scope: McpScope, description: string, schema: S, run: (args: z.infer<z.ZodObject<S>>) => Promise<unknown>, read = false) {
     if (!(token!.scopes as string[]).includes(scope)) return
-    server.registerTool(name, { description, inputSchema: schema as z.ZodRawShape, annotations: { readOnlyHint: read, destructiveHint: name.endsWith('_delete'), openWorldHint: false } }, async (args) => {
+    server.registerTool(name, { description, inputSchema: schema as z.ZodRawShape, annotations: { readOnlyHint: read, destructiveHint: name.endsWith('_delete') || name === 'sandbox_reset_database', openWorldHint: false } }, async (args) => {
       try {
         // Recheck immediately before every tool invocation, including token revocation.
         const { data: fresh } = await db.from('mcp_tokens').select('revoked_at,expires_at').eq('id', token!.id).single()
@@ -49,10 +50,12 @@ export async function handleMcp(req: Request, hub: RealtimeHub, viaLocalProxy = 
     const schema = entity === 'path' ? pathInput : entity === 'schedule' ? sessionInput : exerciseInput
     register(`${entity}_list`, 'content', `Daftar ${entity}, termasuk draft/arsip.`, { ...paging, search: z.string().max(100).optional() }, a => listContent(ctx, { entity, ...a }), true)
     register(`${entity}_get`, 'content', `Detail ${entity}; exercise menyertakan materi dan bank soal lengkap.`, { id }, a => getContent(ctx, { entity, id: a.id }), true)
-    register(`${entity}_create`, 'content', `Buat ${entity}. Gunakan requestId yang sama saat retry. Latihan dibuat sebagai draft.`, { data: schema, requestId: id }, a => mutateContent(ctx, { entity, action: 'create', data: entity === 'exercise' ? { ...a.data, is_published: false } : a.data, requestId: a.requestId }))
+    register(`${entity}_create`, 'content', `Buat ${entity}. Gunakan requestId yang sama saat retry.${entity === 'exercise' ? ` Latihan dibuat sebagai draft. ${EXERCISE_RUNTIME_HELP}` : ''}`, { data: schema, requestId: id }, a => mutateContent(ctx, { entity, action: 'create', data: entity === 'exercise' ? { ...a.data, is_published: false } : a.data, requestId: a.requestId }))
     register(`${entity}_update`, 'content', `Edit ${entity}. Baca get terlebih dahulu; kirim seluruh data editable dan version terbaru.`, { id, version: z.number().int().positive(), data: schema, requestId: id }, a => mutateContent(ctx, { entity, action: 'update', ...a }))
     register(`${entity}_delete`, 'content', `Hapus ${entity} kosong. Jika digunakan peserta, arsipkan lewat update.`, { id, version: z.number().int().positive(), requestId: id }, a => mutateContent(ctx, { entity, action: 'delete', ...a }))
   }
+  register('sandbox_run', 'content', 'Jalankan kode di VM sandbox milik admin (PHP 8.5, MySQL 8.4, tanpa internet, batas 10 detik) untuk menguji kode awal atau kunci jawaban latihan PHP/MySQL sebelum diterbitkan. runtime php: `php` = index.php, `sql` = skrip persiapan opsional yang dijalankan lebih dulu; PHP terhubung ke MySQL lewat getenv(DB_HOST/DB_NAME/DB_USER/DB_PASS). runtime mysql: `sql` dijalankan dengan keluaran tabel. Database admin bersifat pribadi dan persisten.', sandboxRunInput.shape, a => sandbox.run(ctx.userId, a))
+  register('sandbox_reset_database', 'content', 'Kosongkan database MySQL sandbox milik admin (DROP lalu CREATE ulang).', {}, () => sandbox.resetDatabase(ctx.userId))
   register('schedule_reading_get', 'content', 'Bacaan pra-pertemuan sebuah jadwal (Markdown) dan berapa hari sebelum sesi ia terbuka.', { sessionId: id }, a => handlers['session.reading.get'](ctx, { sessionId: a.sessionId }), true)
   register('schedule_reading_set', 'content', 'Atur bacaan pra-pertemuan (Markdown) untuk jadwal. Peserta baru bisa membacanya openDays hari sebelum sesi mulai (default 3 = H-3). Isi kosong menyembunyikan bacaan.', { sessionId: id, content: z.string().max(50000), openDays: z.number().int().min(0).max(30).default(3) }, a => handlers['session.reading.set'](ctx, { sessionId: a.sessionId, content: a.content, openDays: a.openDays }))
   register('exercise_publish', 'content', 'Terbitkan atau sembunyikan latihan secara eksplisit.', { id, version: z.number().int().positive(), published: z.boolean(), requestId: id }, async a => {
@@ -97,6 +100,8 @@ export async function handleMcp(req: Request, hub: RealtimeHub, viaLocalProxy = 
   await server.connect(transport)
   try { return await transport.handleRequest(req) } finally { await server.close() }
 }
+
+const EXERCISE_RUNTIME_HELP = 'Untuk exercise_type coding, `runtime` menentukan bahasa: web (starter_code.html/css/js, preview di browser), php (starter_code.php = index.php, starter_code.sql = skrip persiapan MySQL opsional) atau mysql (starter_code.sql). starter_code.html/css/js tetap wajib diisi (boleh string kosong). Uji kode PHP/SQL dengan sandbox_run.'
 
 export function editableExercise(row: Record<string, unknown>) {
   const allowed = Object.keys(exerciseInput.shape)

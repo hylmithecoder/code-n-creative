@@ -57,6 +57,11 @@ class RealtimeClient {
     return this.status
   }
 
+  /** Current Supabase access token, for sockets that authenticate separately (terminal). */
+  getToken() {
+    return this.token
+  }
+
   onStatus(listener: (s: RealtimeStatus) => void) {
     this.statusListeners.add(listener)
     return () => void this.statusListeners.delete(listener)

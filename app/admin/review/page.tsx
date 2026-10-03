@@ -18,6 +18,8 @@ import type { ReviewItem } from '@/lib/realtime/protocol'
 import { formatDateTime } from '@/lib/camp'
 import type { SubmissionStatus } from '@/lib/supabase/scheme'
 import { CodePreview } from '@/components/CodePreview'
+import { SandboxRunner } from '@/components/SandboxRunner'
+import { fileLabel, RUNTIME_FILES, runtimeSchema } from '@/lib/learning'
 
 const FILTERS: { status: SubmissionStatus; label: string }[] = [
   { status: 'submitted', label: 'Menunggu' },
@@ -124,6 +126,8 @@ function ReviewCard({ item }: { item: ReviewItem }) {
   const [feedback, setFeedback] = useState(item.feedback ?? '')
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  // Runtime as of submission; older snapshots predate PHP/MySQL and are web code.
+  const runtime = runtimeSchema.catch('web').parse(item.exercise_snapshot?.runtime)
 
   async function review(status: SubmissionStatus) {
     setSaving(true)
@@ -161,8 +165,8 @@ function ReviewCard({ item }: { item: ReviewItem }) {
       {item.content && <div {...stylex.props(styles.content)}>{item.content}</div>}
       {item.code && <>
         {item.exercise_snapshot && <div {...stylex.props(styles.content)}>Instruksi saat dikumpulkan: {String(item.exercise_snapshot.instructions ?? '')}</div>}
-        {(['html','css','js'] as const).map(language => <details key={language}><summary>{language.toUpperCase()}</summary><pre {...stylex.props(styles.content)}>{item.code![language]}</pre></details>)}
-        <CodePreview code={item.code}/>
+        {RUNTIME_FILES[runtime].map(language => <details key={language}><summary>{fileLabel(language, runtime)}</summary><pre {...stylex.props(styles.content)}>{item.code![language] ?? ''}</pre></details>)}
+        {runtime === 'web' ? <CodePreview code={item.code}/> : <SandboxRunner runtime={runtime} code={item.code}/>}
       </>}
 
       {error && <Alert type="error">{error}</Alert>}

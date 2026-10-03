@@ -1,15 +1,29 @@
 import { z } from 'zod'
 
-export const codeSchema = z.object({ html: z.string().max(50000), css: z.string().max(50000), js: z.string().max(50000) }).strict()
+/** `php`/`sql` are used by PHP and MySQL exercises; web exercises keep html/css/js. */
+export const codeSchema = z.object({ html: z.string().max(50000), css: z.string().max(50000), js: z.string().max(50000), php: z.string().max(50000).optional(), sql: z.string().max(50000).optional() }).strict()
 export type CodeFiles = z.infer<typeof codeSchema>
+export type CodeLanguage = keyof CodeFiles
 export const emptyCode: CodeFiles = { html: '', css: '', js: '' }
+export const runtimeSchema = z.enum(['web', 'php', 'mysql'])
+export type CodeRuntime = z.infer<typeof runtimeSchema>
+/** Editor tabs per runtime. PHP exercises may carry an optional SQL setup script. */
+export const RUNTIME_FILES: Record<CodeRuntime, CodeLanguage[]> = { web: ['html', 'css', 'js'], php: ['php', 'sql'], mysql: ['sql'] }
+export function fileLabel(language: CodeLanguage, runtime: CodeRuntime) {
+  return language === 'php' ? 'index.php' : language === 'sql' ? (runtime === 'php' ? 'setup.sql' : 'query.sql') : language.toUpperCase()
+}
+export const RUNTIME_LABELS: Record<CodeRuntime, string> = { web: 'Web (HTML, CSS, JS)', php: 'PHP 8.5 + MySQL', mysql: 'MySQL 8.4' }
+export const sandboxRunInput = z.object({ runtime: z.enum(['php', 'mysql']), php: z.string().max(50000).optional(), sql: z.string().max(50000).optional() }).strict()
+export type SandboxRunInput = z.infer<typeof sandboxRunInput>
+export interface SandboxResult { output: string; exitCode: number; timedOut: boolean; truncated: boolean; durationMs: number }
+export type TerminalMode = 'shell' | 'mysql' | 'php'
 export const questionSchema = z.object({ prompt: z.string().trim().min(1).max(10000), options: z.array(z.string().trim().min(1).max(4000)).min(2).max(6), correct: z.number().int().min(0).max(5) }).strict().refine(q => q.correct < q.options.length, 'Jawaban benar harus tersedia dalam pilihan.')
 const date = z.string().datetime({ offset: true }).nullable()
 export const exerciseInput = z.object({
   session_id: z.string().uuid(), title: z.string().trim().min(1).max(200), instructions: z.string().max(30000).default(''),
   exercise_type: z.enum(['submission', 'quiz', 'coding']), due_at: date.default(null), opens_at: date.default(null),
   pass_score: z.number().int().min(0).max(100).default(70), questions_per_attempt: z.number().int().positive().nullable().default(null),
-  material: z.string().max(50000).default(''), coding_mode: z.enum(['guided', 'debugging', 'project']).default('guided'),
+  material: z.string().max(50000).default(''), coding_mode: z.enum(['guided', 'debugging', 'project']).default('guided'), runtime: runtimeSchema.default('web'),
   starter_code: codeSchema.default(emptyCode), checklist: z.array(z.string().max(1000)).max(30).default([]),
   counts_for_certificate: z.boolean().default(true), is_published: z.boolean().default(false), archived: z.boolean().default(false),
   questions: z.array(questionSchema).max(300).default([]),

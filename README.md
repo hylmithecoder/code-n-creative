@@ -12,6 +12,8 @@ Dideploy sebagai **satu binary** (Bun) berisi seluruh frontend, WebSocket, dan A
 - Ikuti **learning path**, lihat jadwal, kerjakan latihan:
   - **Tugas** — kirim tautan/teks, dinilai panitia (Lulus / Perlu revisi)
   - **Kuis** — soal diundi dari bank soal, urutan pilihan diacak per peserta, dinilai otomatis
+  - **Coding** — editor + preview HTML/CSS/JS di browser, atau **PHP 8.5 / MySQL 8.4** yang dijalankan di VM sandbox pribadi
+- **Lab PHP & MySQL** (`/lab`) — VM pribadi dengan **terminal** (shell, klien MySQL, `php -a`) dan database MySQL milik sendiri
 - **Progres tim** per latihan (siapa yang sudah lulus) — realtime
 - Klaim **e-sertifikat** setelah jumlah latihan lulus memenuhi syarat path; sertifikat bisa dicetak/PDF dan diverifikasi lewat tautan publik
 
@@ -19,6 +21,7 @@ Dideploy sebagai **satu binary** (Bun) berisi seluruh frontend, WebSocket, dan A
 - Import peserta dari CSV/JSON pendaftaran
 - Kelola learning path & syarat sertifikat
 - Buat jadwal, tugas, dan kuis (bank soal + jumlah soal per peserta)
+- Latihan coding dengan runtime Web, PHP (+ skrip `setup.sql` opsional), atau MySQL; review bisa menjalankan ulang kode peserta di VM
 - Review tugas, lihat semua tim beserta struktur anggotanya, ringkasan statistik
 
 ## Arsitektur
@@ -42,6 +45,7 @@ Browser ── HTML/JS statis ─────────┐
 - **Data**: setiap operasi WebSocket dijalankan dengan token user, jadi **Row Level Security** tetap berlaku. Aturan bisnis (kapasitas tim, penilaian kuis, syarat sertifikat) ditegakkan di database lewat RPC `security definer`.
 - **Realtime**: trigger Postgres mengirim `pg_notify`; server melakukan `LISTEN` dan meneruskan *nama tabel yang berubah* ke browser yang berhak, lalu browser memuat ulang datanya. Isi data tidak pernah ikut dalam event.
 - **UI**: StyleX, font JetBrains Mono + Geist, ikon Material Symbols.
+- **Sandbox PHP & MySQL**: lihat [bagian di bawah](#sandbox-php--mysql).
 
 ## Struktur folder
 
@@ -57,6 +61,7 @@ server/
   main.ts            entry server Bun
   realtime/          hub WebSocket, handler operasi (ops.ts), change feed
   http/              /api/import, /api/upload
+  sandbox/           VM PHP & MySQL: image, manajer container, terminal PTY
 scripts/
   build-binary.ts    build static export + compile binary
 supabase/
@@ -104,6 +109,7 @@ Jalankan di Supabase **SQL Editor**, berurutan:
 3. `supabase/migrations/20261001000000_realtime_notify.sql`
 4. `supabase/migrations/20261001000001_team_chat_and_profile.sql`
 5. `supabase/migrations/20261002000000_quiz_bank_team_progress.sql`
+6. …dan seterusnya, semua file di `supabase/migrations/` sesuai urutan nama (terakhir: `20261004130000_runtime_lock_submissions_only.sql`)
 
 Lalu buat akun awal:
 
@@ -163,7 +169,7 @@ User=USER
 WantedBy=multi-user.target
 ```
 
-Reverse proxy harus meneruskan WebSocket di `/ws`. Contoh nginx:
+Reverse proxy harus meneruskan WebSocket di `/ws` dan `/ws/terminal`. Contoh nginx:
 
 ```nginx
 location / {
@@ -179,6 +185,45 @@ location / {
 Health check: `GET /healthz` → `ok`.
 
 > Aplikasi ini **tidak bisa** dideploy ke Vercel/serverless: WebSocket dan change feed butuh proses yang terus berjalan.
+
+## Sandbox PHP & MySQL
+
+Kode PHP/SQL **tidak pernah** dijalankan di proses server. Setiap peserta mendapat VM sendiri saat pertama kali menekan *Jalankan* atau membuka terminal:
+
+```
+Browser ── WS /ws (sandbox.run) ───────┐
+        └─ WS /ws/terminal (PTY, xterm) ┤
+                                       ▼
+                      Bun ── docker exec ──► codencreatif-vm-<id>   (PHP 8.5, klien MySQL; tanpa internet)
+                                                   │  jaringan internal "codencreatif-sandbox"
+                                                   ▼
+                                            codencreatif-mysql      (MySQL 8.4; 1 database + 1 user per peserta)
+```
+
+- **VM**: image Alpine (±100 MB) dibangun otomatis dari `server/sandbox/image.ts` saat server start. Root filesystem read-only, `/workspace` & home di tmpfs, semua capability di-drop, user non-root, batas memori/CPU/PID, jaringan `--internal` (tidak bisa ke internet atau host).
+- **Isolasi VM sungguhan**: set `SANDBOX_RUNTIME=kata-runtime` (Kata Containers, microVM KVM) atau `runsc` (gVisor) bila sudah terpasang di Docker. Tanpa itu, isolasi memakai container yang dikunci seperti di atas.
+- **MySQL opsional**: bila server MySQL gagal start (mis. disk penuh), PHP tetap berjalan; runtime MySQL, `setup.sql`, dan terminal `mysql` menampilkan pesan bahwa MySQL belum tersedia. Server dicoba lagi tiap 5 menit.
+- **MySQL**: satu server bersama; tiap peserta punya database `u_<hash>` dan user yang hanya bisa mengakses database itu. Database tetap tersimpan walau VM dimatikan; peserta bisa mengosongkannya sendiri.
+- **Eksekusi**: batas 10 detik per run, keluaran maks. 200 KB, 20 run/menit per orang. Terminal maks. 3 per orang, 60 menit per sesi. VM idle dimatikan otomatis.
+- PHP terhubung ke MySQL lewat `getenv('DB_HOST')`, `DB_NAME`, `DB_USER`, `DB_PASS`; di terminal cukup ketik `mysql`.
+
+Butuh Docker di server, dan user yang menjalankan binary harus bisa mengakses Docker (grup `docker`). Variabel opsional:
+
+| Variabel | Default | Keterangan |
+|---|---|---|
+| `SANDBOX_ENABLED` | `1` | `0` = matikan fitur PHP/MySQL |
+| `SANDBOX_RUNTIME` | — | Runtime Docker untuk VM, mis. `kata-runtime` atau `runsc` |
+| `SANDBOX_MYSQL_IMAGE` | `mysql:8.4` | Image server MySQL |
+| `SANDBOX_MYSQL_DATA` | `codencreatif-mysql-data` | Volume Docker / path host untuk data MySQL; `tmpfs` = tidak persisten |
+| `SANDBOX_MAX_VMS` | `30` | Jumlah VM aktif maksimal |
+| `SANDBOX_IDLE_MINUTES` | `15` | VM tanpa aktivitas dimatikan setelah sekian menit |
+| `SANDBOX_VM_MEMORY`, `SANDBOX_VM_CPUS` | `256m`, `0.5` | Batas resource per VM |
+
+Perkiraan resource: MySQL ±450 MB RAM, tiap VM aktif ±10–30 MB (maks. sesuai `SANDBOX_VM_MEMORY`).
+
+MCP (scope `content`) mendapat tool `sandbox_run` dan `sandbox_reset_database` agar asisten AI bisa menguji kode awal/kunci jawaban latihan PHP/MySQL sebelum diterbitkan. Field `runtime` dan `starter_code.php` / `starter_code.sql` tersedia di `exercise_create` / `exercise_update`.
+
+Uji integrasi (butuh Docker): `SANDBOX_TEST=1 SANDBOX_MYSQL_DATA=tmpfs bun test tests/sandbox.test.ts`.
 
 ## Import peserta
 
@@ -199,6 +244,7 @@ Setiap baris menjadi akun dengan email sintetis `NIM@peserta.trpl.invalid` dan k
 - Bank soal dan kunci jawaban kuis tidak bisa dibaca peserta; soal diberikan lewat `start_quiz()` sesuai undian masing-masing.
 - Peserta tidak bisa mengubah `role`, `nim`, atau `email` miliknya (trigger `protect_profile_columns`).
 - Upload hanya menerima PNG/JPEG/WEBP/GIF (dicek dari isi file, bukan header), maks. 5 MB.
+- Kode PHP/SQL peserta hanya berjalan di VM sandbox (lihat di atas); database MySQL antar peserta terpisah per user.
 - Kata sandi awal = NIM bersifat lemah sampai peserta login dan menggantinya; panel Peserta menandai akun yang belum login.
 
 ## Troubleshooting
@@ -211,4 +257,6 @@ Setiap baris menjadi akun dengan email sintetis `NIM@peserta.trpl.invalid` dan k
 | Import: "SUPABASE_SERVICE_ROLE_KEY belum diisi" | Isi secret key di `.env`, restart server |
 | `Port 3000 sedang dipakai` | Server otomatis pindah port (lihat log), atau set `PORT` lain |
 | Indikator navbar `offline` terus | Reverse proxy belum meneruskan WebSocket `/ws` |
+| Lab/latihan PHP: "Docker daemon tidak bisa diakses" | Pasang Docker dan tambahkan user service ke grup `docker`, atau set `SANDBOX_ENABLED=0` |
+| Terminal VM tidak tersambung | Reverse proxy belum meneruskan WebSocket `/ws/terminal` |
 | Password di `SUPABASE_DB_URL` mengandung `@` | Didukung oleh server; untuk `psql` encode `@` menjadi `%40` |

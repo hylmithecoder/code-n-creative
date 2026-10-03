@@ -34,6 +34,8 @@ import { NIM_PATTERN, nimToEmail } from '@/lib/auth/nim'
 import { createAdminClient } from '../supabase-admin'
 import * as learning from '../learning'
 import * as oauth from '../oauth'
+import { sandbox, SandboxError } from '../sandbox/manager'
+import { sandboxRunInput } from '@/lib/learning'
 
 export interface OpContext {
   supabase: SupabaseClient
@@ -57,6 +59,16 @@ function unwrap<T>({ data, error }: { data: unknown; error: { message: string } 
 function done({ error }: { error: { message: string } | null }): null {
   if (error) throw new OpError(error.message)
   return null
+}
+
+/** Sandbox failures (Docker down, limits) are user-facing; other errors stay generic. */
+async function sandboxCall<T>(run: () => Promise<T>): Promise<T> {
+  try {
+    return await run()
+  } catch (err) {
+    if (err instanceof SandboxError) throw new OpError(err.message)
+    throw err
+  }
 }
 
 function requireStaff(ctx: OpContext) {
@@ -104,6 +116,8 @@ export const handlers: Handlers = {
   'coding.draft': learning.getDraft,
   'coding.save': learning.saveDraft,
   'coding.submit': async (ctx, args) => { await learning.saveDraft(ctx, args, true); return null },
+  'sandbox.run': (ctx, args) => sandboxCall(() => sandbox.run(ctx.userId, sandboxRunInput.parse(args))),
+  'sandbox.reset': (ctx) => sandboxCall(() => sandbox.resetDatabase(ctx.userId)),
   'mcp.clients': oauth.listClients,
   'mcp.createClient': oauth.createClient,
   'mcp.revokeClient': oauth.revokeClient,

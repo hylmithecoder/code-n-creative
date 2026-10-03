@@ -16,3 +16,5 @@
 .mobileTabs { display:none; }
 .check { display:flex; align-items:center; gap:8px; font-size:14px; }
 @media(max-width:800px) { .grid { grid-template-columns:1fr; } .mobileTabs { display:flex; gap:8px; } .mobileHidden { display:none; } }
+.output { max-height:420px; min-height:140px; font-family:var(--font-jetbrains-mono),monospace; }
+.terminal { height:360px; padding:8px; background:#0e0d18; border:1px solid #383359; border-radius:8px; overflow:hidden; }

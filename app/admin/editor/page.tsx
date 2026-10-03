@@ -10,8 +10,9 @@ import { Alert } from '@/components/Alert'
 import { LoadingState } from '@/components/States'
 import { ConfirmDialog } from '@/components/ConfirmDialog'
 import { CodePreview } from '@/components/CodePreview'
+import { SandboxRunner } from '@/components/SandboxRunner'
 import { realtime } from '@/lib/realtime/client'
-import { emptyCode, exerciseInput, pathInput, sessionInput, type ContentEntity, type ContentRow, type CodeFiles } from '@/lib/learning'
+import { emptyCode, exerciseInput, fileLabel, pathInput, RUNTIME_FILES, RUNTIME_LABELS, sessionInput, type CodeLanguage, type CodeRuntime, type ContentEntity, type ContentRow, type CodeFiles } from '@/lib/learning'
 import styles from '@/components/learning.module.css'
 import Markdown from 'react-markdown'
 const Editor=dynamic(()=>import('@/components/CodeEditor'),{ssr:false})
@@ -39,14 +40,14 @@ function ContentEditor(){
   const [data,setData]=useState<Record<string,unknown>|null>(null)
   const [paths,setPaths]=useState<ContentRow[]>([]),[sessions,setSessions]=useState<ContentRow[]>([])
   const [version,setVersion]=useState(1),[error,setError]=useState(''),[busy,setBusy]=useState(false),[remove,setRemove]=useState(false)
-  const [language,setLanguage]=useState<keyof CodeFiles>('html')
+  const [language,setLanguage]=useState<CodeLanguage>('html')
   const request=useRef({key:'',id:''})
   useEffect(()=>{
     let live=true
     Promise.all([realtime.request('content.list',{entity:'path',limit:100}),realtime.request('content.list',{entity:'schedule',limit:100}),id?realtime.request('content.get',{entity,id}):Promise.resolve(null)]).then(([p,s,row])=>{
       if(!live)return;setPaths(p);setSessions(s)
       if(row){setVersion(row.version);const schema=entity==='exercise'?exerciseInput:entity==='path'?pathInput:sessionInput;setData(Object.fromEntries(Object.entries(row).filter(([k])=>k in schema.shape)))}
-      else setData(entity==='exercise'?{session_id:params.get('session')??'',title:'',instructions:'',exercise_type:'coding',due_at:null,opens_at:null,pass_score:70,questions_per_attempt:null,material:'',coding_mode:'guided',starter_code:emptyCode,checklist:[],counts_for_certificate:false,is_published:false,archived:false,questions:[{prompt:'',options:['',''],correct:0}]}:entity==='path'?{title:'',slug:'',description:'',min_exercises_for_certificate:5,is_active:true}:{title:'',path_id:null,starts_at:'',ends_at:null,location:'',description:'',archived:false})
+      else setData(entity==='exercise'?{session_id:params.get('session')??'',title:'',instructions:'',exercise_type:'coding',due_at:null,opens_at:null,pass_score:70,questions_per_attempt:null,material:'',coding_mode:'guided',runtime:'web',starter_code:emptyCode,checklist:[],counts_for_certificate:false,is_published:false,archived:false,questions:[{prompt:'',options:['',''],correct:0}]}:entity==='path'?{title:'',slug:'',description:'',min_exercises_for_certificate:5,is_active:true}:{title:'',path_id:null,starts_at:'',ends_at:null,location:'',description:'',archived:false})
     }).catch(e=>setError(e.message));return()=>{live=false}
   },[entity,id,params])
   const patch=(key:string,value:unknown)=>setData(old=>({...old,[key]:value}))
@@ -66,6 +67,9 @@ function ContentEditor(){
   function date(key:string,label:string){return <Field key={key} label={label} optional inputProps={{type:'datetime-local',value:localDate(data![key]),onChange:e=>patch(key,e.target.value?new Date(e.target.value).toISOString():null)}}/>}
   const questions=(data.questions??[]) as Question[]
   const code=(data.starter_code??emptyCode) as CodeFiles
+  const runtime=(data.runtime??'web') as CodeRuntime
+  const files=RUNTIME_FILES[runtime]
+  const active=files.includes(language)?language:files[0]
   const changeQuestion=(i:number,next:Partial<Question>)=>patch('questions',questions.map((q,j)=>j===i?{...q,...next}:q))
   return <Page>
     <Button href={entity==='path'?'/admin/path':'/admin/jadwal'} variant="ghost">Kembali</Button>
@@ -84,7 +88,12 @@ function ContentEditor(){
         {text('material','Materi belajar (Markdown)',true)}
         <details className={styles.markdown}><summary>Preview materi</summary><Markdown skipHtml>{String(data.material)}</Markdown></details>
         <Field label="Target latihan (satu per baris)" multiline textareaProps={{rows:4,value:(data.checklist as string[]).join('\n'),onChange:e=>patch('checklist',e.target.value.split('\n'))}}/>
-        {data.exercise_type==='coding'&&<><h3>Kode awal</h3><div className={styles.row}>{(['html','css','js'] as const).map(l=><Button key={l} variant={language===l?'primary':'ghost'} onClick={()=>setLanguage(l)}>{l.toUpperCase()}</Button>)}</div><div className={styles.grid}><Editor language={language} value={code[language]} onChange={v=>patch('starter_code',{...code,[language]:v})}/><CodePreview code={code}/></div></>}
+        {data.exercise_type==='coding'&&<>
+          <Field label="Bahasa / runtime" options={(Object.keys(RUNTIME_LABELS) as CodeRuntime[]).map(r=>({value:r,label:RUNTIME_LABELS[r]}))} selectProps={{value:runtime,onChange:e=>{const next=e.target.value as CodeRuntime;patch('runtime',next);setLanguage(RUNTIME_FILES[next][0])}}}/>
+          {runtime!=='web'&&<p className={styles.muted}>Kode peserta dijalankan di VM sandbox pribadi (PHP 8.5, MySQL 8.4, tanpa internet). {runtime==='php'?'setup.sql opsional dan dijalankan sebelum index.php; PHP terhubung ke MySQL lewat getenv(\'DB_HOST\'), DB_NAME, DB_USER, DB_PASS.':'Setiap peserta punya database MySQL sendiri.'}</p>}
+          <h3>Kode awal</h3><div className={styles.row}>{files.map(l=><Button key={l} variant={active===l?'primary':'ghost'} onClick={()=>setLanguage(l)}>{fileLabel(l,runtime)}</Button>)}</div>
+          <div className={styles.grid}><Editor language={active} value={code[active]??''} onChange={v=>patch('starter_code',{...code,[active]:v})}/>{runtime==='web'?<CodePreview code={code}/>:<SandboxRunner runtime={runtime} code={code}/>}</div>
+        </>}
         {data.exercise_type==='quiz'&&<>
           <div className={styles.grid}><Field label="Nilai lulus" inputProps={{type:'number',min:0,max:100,value:Number(data.pass_score),onChange:e=>patch('pass_score',Number(e.target.value))}}/><Field label="Soal per peserta (kosong = semua)" inputProps={{type:'number',min:1,max:questions.length,value:(data.questions_per_attempt as number)??'',onChange:e=>patch('questions_per_attempt',e.target.value?Number(e.target.value):null)}}/></div>
           {questions.map((q,i)=><section key={i} className={`${styles.box} ${styles.stack}`}><div className={styles.row}><h3>Soal {i+1}</h3><Button variant="danger" onClick={()=>patch('questions',questions.filter((_,j)=>j!==i))}>Hapus soal</Button></div><Field label="Pertanyaan" multiline textareaProps={{value:q.prompt,onChange:e=>changeQuestion(i,{prompt:e.target.value})}}/>{q.options.map((o,j)=><div className={styles.row} key={j}><input aria-label={`Jawaban benar pilihan ${j+1}`} type="radio" name={`question-${i}`} checked={q.correct===j} onChange={()=>changeQuestion(i,{correct:j})}/><Field label={`Pilihan ${j+1}`} inputProps={{value:o,onChange:e=>changeQuestion(i,{options:q.options.map((v,k)=>k===j?e.target.value:v)})}}/>{q.options.length>2&&<Button variant="ghost" onClick={()=>changeQuestion(i,{options:q.options.filter((_,k)=>k!==j),correct:q.correct===j?0:q.correct>j?q.correct-1:q.correct})}>Hapus pilihan</Button>}</div>)}{q.options.length<6&&<Button variant="secondary" onClick={()=>changeQuestion(i,{options:[...q.options,'']})}>Tambah pilihan</Button>}</section>)}

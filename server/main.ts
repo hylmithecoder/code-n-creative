@@ -5,7 +5,7 @@
 //   ./dist/codencreatif        → same, with ./out embedded (see scripts/build-binary.ts)
 
 import type { ServerWebSocket } from 'bun'
-import { WS_PATH } from '@/lib/realtime/protocol'
+import { TERMINAL_WS_PATH, WS_PATH } from '@/lib/realtime/protocol'
 import { RealtimeHub, type RealtimeSocketData } from './realtime/hub'
 import { startChangeFeed } from './realtime/change-feed'
 import { createStaticHandler, SECURITY_HEADERS, type AssetMap } from './static'
@@ -15,8 +15,10 @@ import { handleUpload } from './http/upload'
 import { findFreePort, listenWithFallback } from './ports'
 import { handleMcp } from './mcp'
 import { handleOAuth, isLoopback } from './oauth'
+import { sandbox } from './sandbox/manager'
+import { terminalSocket, terminalSocketData, type TerminalSocketData } from './sandbox/terminal'
 
-type SocketData = RealtimeSocketData | ProxySocketData
+type SocketData = RealtimeSocketData | ProxySocketData | TerminalSocketData
 
 export interface StartOptions {
   dev: boolean
@@ -28,6 +30,10 @@ const MAX_BODY_BYTES = 6 * 1024 * 1024
 
 function isRealtime(ws: ServerWebSocket<SocketData>): ws is ServerWebSocket<RealtimeSocketData> {
   return ws.data.kind === 'realtime'
+}
+
+function isTerminal(ws: ServerWebSocket<SocketData>): ws is ServerWebSocket<TerminalSocketData> {
+  return ws.data.kind === 'terminal'
 }
 
 export async function start({ dev, assets }: StartOptions) {
@@ -64,6 +70,10 @@ export async function start({ dev, assets }: StartOptions) {
         const ok = srv.upgrade(req, { data: { kind: 'realtime', session: null, teamId: null } })
         return ok ? undefined : new Response('Expected WebSocket', { status: 426 })
       }
+      if (url.pathname === TERMINAL_WS_PATH) {
+        const ok = srv.upgrade(req, { data: terminalSocketData() })
+        return ok ? undefined : new Response('Expected WebSocket', { status: 426 })
+      }
       if (url.pathname === '/api/import' && req.method === 'POST') return handleImport(req)
       if (url.pathname === '/api/upload' && req.method === 'POST') return handleUpload(req)
       if (url.pathname === '/healthz') return new Response('ok', { headers: SECURITY_HEADERS })
@@ -88,14 +98,17 @@ export async function start({ dev, assets }: StartOptions) {
       sendPings: true,
       open(ws) {
         if (isRealtime(ws)) hub.open(ws)
+        else if (isTerminal(ws)) terminalSocket.open(ws)
         else proxy?.websocket.open(ws as ServerWebSocket<ProxySocketData>)
       },
       message(ws, msg) {
         if (isRealtime(ws)) hub.message(ws, msg)
+        else if (isTerminal(ws)) terminalSocket.message(ws, msg)
         else proxy?.websocket.message(ws as ServerWebSocket<ProxySocketData>, msg)
       },
       close(ws) {
         if (isRealtime(ws)) hub.close(ws)
+        else if (isTerminal(ws)) terminalSocket.close(ws)
         else proxy?.websocket.close(ws as ServerWebSocket<ProxySocketData>)
       },
     },
@@ -117,9 +130,13 @@ export async function start({ dev, assets }: StartOptions) {
     `> TRPL Coding Camp on http://localhost:${server.port} (${dev ? 'development' : 'production'}), WebSocket at ${WS_PATH}`
   )
 
+  // Build the VM image / start MySQL in the background so the first "Jalankan" is fast.
+  if (sandbox.enabled) sandbox.prepare().catch((err) => console.warn(`[sandbox] belum aktif: ${err instanceof Error ? err.message : err}`))
+
   const shutdown = () => {
     stopFeed()
     hub.shutdown()
+    sandbox.shutdown()
     nextDev?.kill()
     void server.stop()
     process.exit(0)

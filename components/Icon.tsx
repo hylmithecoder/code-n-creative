@@ -46,6 +46,7 @@ export const ICON_NAMES = [
   'space_dashboard',
   'star',
   'task_alt',
+  'terminal',
   'upload',
   'verified',
   'visibility',

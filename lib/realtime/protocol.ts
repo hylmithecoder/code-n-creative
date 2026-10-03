@@ -17,6 +17,14 @@ import type {
 } from '@/lib/supabase/scheme'
 
 export const WS_PATH = '/ws'
+/** Interactive PTY into the user's PHP/MySQL sandbox VM (see server/sandbox/terminal.ts). */
+export const TERMINAL_WS_PATH = '/ws/terminal'
+
+/** Text frames on the terminal socket; terminal bytes travel as binary frames both ways. */
+export type TerminalClientMessage =
+  | { t: 'auth'; token: string; mode: import('@/lib/learning').TerminalMode; cols: number; rows: number }
+  | { t: 'resize'; cols: number; rows: number }
+export type TerminalServerMessage = { t: 'ready' } | { t: 'exit'; code: number | null } | { t: 'error'; message: string }
 
 export type MemberProfile = Pick<Profile, 'id' | 'full_name' | 'nim' | 'institution' | 'avatar_url' | 'github_url'>
 
@@ -119,6 +127,8 @@ export interface Ops {
   'coding.draft': { args: { exerciseId: string }; result: import('@/lib/learning').CodingDraft | null }
   'coding.save': { args: { exerciseId: string; code: import('@/lib/learning').CodeFiles; version: number }; result: import('@/lib/learning').CodingDraft }
   'coding.submit': { args: { exerciseId: string; code: import('@/lib/learning').CodeFiles; version: number }; result: null }
+  'sandbox.run': { args: import('@/lib/learning').SandboxRunInput; result: import('@/lib/learning').SandboxResult }
+  'sandbox.reset': { args: void; result: null }
   'mcp.clients': { args: void; result: import('@/lib/learning').McpClientInfo[] }
   'mcp.createClient': {
     args: { name: string; redirectUris: string[]; scopes: import('@/lib/learning').McpScope[] }

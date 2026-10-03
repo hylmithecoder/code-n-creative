@@ -26,6 +26,7 @@ const PARTICIPANT_LINKS: { href: string; label: string; icon: IconName }[] = [
   { href: '/dashboard', label: 'Dashboard', icon: 'space_dashboard' },
   { href: '/tim', label: 'Tim', icon: 'groups' },
   { href: '/jadwal', label: 'Jadwal', icon: 'calendar_month' },
+  { href: '/lab', label: 'Lab PHP', icon: 'terminal' },
   { href: '/sertifikat', label: 'Sertifikat', icon: 'workspace_premium' },
 ]
 
@@ -36,6 +37,7 @@ const STAFF_LINKS: { href: string; label: string; icon: IconName }[] = [
   { href: '/admin/path', label: 'Path', icon: 'route' },
   { href: '/admin/jadwal', label: 'Jadwal', icon: 'calendar_month' },
   { href: '/admin/review', label: 'Review', icon: 'rate_review' },
+  { href: '/lab', label: 'Lab PHP', icon: 'terminal' },
   { href: '/admin/mcp', label: 'Integrasi MCP', icon: 'link' },
 ]
 
