@@ -17,6 +17,10 @@ const config = {
   idleMs: Number(env.SANDBOX_IDLE_MINUTES || 15) * 60_000,
   memory: env.SANDBOX_VM_MEMORY || '256m',
   cpus: env.SANDBOX_VM_CPUS || '0.5',
+  /** Disk a participant's database may use before writes are revoked. */
+  dbQuotaBytes: Number(env.SANDBOX_DB_QUOTA_MB || 50) * 1024 * 1024,
+  /** Participant queries running longer than this are killed on the server. */
+  querySeconds: Number(env.SANDBOX_QUERY_SECONDS || 15),
 }
 const NETWORK = 'codencreatif-sandbox'
 const MYSQL = 'codencreatif-mysql'
@@ -25,7 +29,33 @@ const RUN_TIMEOUT_S = 10
 const MAX_OUTPUT = 200_000
 const RUNS_PER_MINUTE = 20
 const MYSQL_RETRY_MS = 5 * 60_000
+const GUARD_INTERVAL_MS = 10_000
 const NO_MYSQL = 'MySQL belum tersedia di server ini. PHP tetap bisa dijalankan tanpa database.'
+const OVER_QUOTA = `Woi, database kamu udah lewat kuota ${config.dbQuotaBytes / 1024 / 1024} MB! Sadar diri dikit lah. Sekarang cuma bisa dibaca; hapus tabel yang gede (DROP TABLE) atau reset database dulu.`
+// MySQL's own messages cannot be translated, so known errors get an Indonesian explanation
+// appended. Matched on the message text, which the mysql CLI, PDO and mysqli all print.
+const HINTS: [RegExp, string][] = [
+  [/command denied to user|Access denied for user .* to database|Access denied; you need|Loading local data is disabled/, 'Eits, perintah itu dilarang di sandbox ini (misalnya CREATE EVENT, GRANT, atau ngintip database orang). Mau ngapain hayo?'],
+  [/Storage engine \w+ is disabled/,'Engine itu dimatikan di sandbox. Pakai InnoDB aja, hapus bagian ENGINE=... dari CREATE TABLE.'],
+  [/Recursive query aborted after/, 'Rekursinya kebablasan (lebih dari 1000 putaran). Kasih kondisi berhenti di WITH RECURSIVE, misalnya WHERE i < 100.'],
+  [/Query execution was interrupted/,`Query kamu kelamaan (lebih dari ${config.querySeconds} detik), jadi dimatikan server. Cek lagi JOIN atau loop-nya, kasian servernya ngos-ngosan.`],
+]
+
+// Server flags against participants attacking the shared server: no binlog or events,
+// capped temp space, a server-side SELECT timeout and only the InnoDB engine (quota-able).
+const MYSQL_ARGS = ['--performance-schema=OFF', '--innodb-buffer-pool-size=64M', '--skip-name-resolve', '--max-connections=300',
+  '--disable-log-bin', '--innodb-redo-log-capacity=8M', '--event-scheduler=OFF', '--local-infile=OFF',
+  '--innodb-temp-data-file-path=ibtmp1:12M:autoextend:max:256M', '--temptable-max-ram=64M',
+  `--max-execution-time=${config.querySeconds * 1000}`,
+  '--disabled-storage-engines=MyISAM,MEMORY,ARCHIVE,CSV,BLACKHOLE,FEDERATED,MRG_MYISAM']
+/** Changes whenever the server definition does, so an outdated container gets recreated. */
+const MYSQL_CONFIG = createHash('sha256').update(JSON.stringify([config.mysqlImage, config.mysqlData, MYSQL_ARGS])).digest('hex').slice(0, 12)
+// Everything except EVENT (scheduled queries that outlive the VM), CREATE TEMPORARY TABLES
+// (session tablespaces escape the quota) and GRANT OPTION.
+const GRANTS = 'SELECT, INSERT, UPDATE, DELETE, CREATE, DROP, ALTER, INDEX, REFERENCES, LOCK TABLES, CREATE VIEW, SHOW VIEW, CREATE ROUTINE, ALTER ROUTINE, EXECUTE, TRIGGER'
+// Over quota: read, and free space by dropping tables.
+const READONLY_GRANTS = 'SELECT, DELETE, DROP, LOCK TABLES, SHOW VIEW, EXECUTE'
+const DB_NAME = /^u_[0-9a-f]{16}$/
 export const MAX_TERMINALS_PER_USER = 3
 export const TERMINAL_MAX_SECONDS = 3600
 
@@ -67,6 +97,11 @@ async function must(args: string[], options?: Parameters<typeof docker>[1]) {
 
 const sqlString = (s: string) => `'${s.replace(/\\/g, '\\\\').replace(/'/g, "''")}'`
 
+function grantSql(db: string, writable: boolean) {
+  return `REVOKE IF EXISTS ALL PRIVILEGES ON \`${db}\`.* FROM ${sqlString(db)}@'%';
+GRANT ${writable ? GRANTS : READONLY_GRANTS} ON \`${db}\`.* TO ${sqlString(db)}@'%';`
+}
+
 /** `db` is null when the VM was started while MySQL was unavailable. */
 interface Vm { name: string; db: string | null; lastActive: number; terminals: number }
 
@@ -87,7 +122,11 @@ export class SandboxManager {
   private readonly starting = new Map<string, Promise<Vm>>()
   private readonly running = new Set<string>()
   private readonly runLog = new Map<string, number[]>()
+  /** Databases whose write privileges were revoked for exceeding the quota. */
+  private readonly overQuota = new Set<string>()
   private reaper: ReturnType<typeof setInterval> | null = null
+  private guard: ReturnType<typeof setInterval> | null = null
+  private guarding = false
 
   get enabled() { return config.enabled }
 
@@ -131,6 +170,7 @@ export class SandboxManager {
       .then((ok) => {
         this.mysqlReady = ok
         if (!ok) this.mysqlFailedAt = Date.now()
+        else this.guard ??= setInterval(() => void this.enforceLimits(), GUARD_INTERVAL_MS)
         this.mysqlPending = null
         return ok
       })
@@ -138,20 +178,37 @@ export class SandboxManager {
   }
 
   private async startMysql() {
-    const state = await docker(['inspect', '-f', '{{.State.Running}}', MYSQL])
-    if (state.code !== 0) {
+    const state = await docker(['inspect', '-f', `{{.State.Running}} {{index .Config.Labels "${LABEL}.config"}}`, MYSQL])
+    const [running, current] = state.stdout.trim().split(' ')
+    if (state.code !== 0 || current !== MYSQL_CONFIG) {
+      // An existing data directory keeps the root password it was initialised with.
+      let password = randomBytes(24).toString('hex')
+      if (state.code === 0) {
+        const envs = await must(['inspect', '-f', '{{range .Config.Env}}{{println .}}{{end}}', MYSQL])
+        password = envs.split('\n').find((e) => e.startsWith('MYSQL_ROOT_PASSWORD='))?.slice(20) || password
+        console.log('[sandbox] konfigurasi MySQL berubah, container dibuat ulang (data tetap)…')
+        await docker(['stop', '-t', '30', MYSQL], { timeoutMs: 60_000 })
+        await must(['rm', '-f', MYSQL])
+      }
       const data = config.mysqlData === 'tmpfs' ? ['--tmpfs', '/var/lib/mysql:size=1g'] : ['-v', `${config.mysqlData}:/var/lib/mysql`]
-      await must(['run', '-d', '--name', MYSQL, '--label', `${LABEL}=mysql`, '--restart', 'unless-stopped',
+      await must(['run', '-d', '--name', MYSQL, '--label', `${LABEL}=mysql`, '--label', `${LABEL}.config=${MYSQL_CONFIG}`, '--restart', 'unless-stopped',
         '--network', NETWORK, '--network-alias', 'mysql', '--memory', '768m', ...data,
-        '-e', `MYSQL_ROOT_PASSWORD=${randomBytes(24).toString('hex')}`,
-        config.mysqlImage, '--performance-schema=OFF', '--innodb-buffer-pool-size=64M', '--skip-name-resolve', '--max-connections=300'])
-    } else if (state.stdout.trim() !== 'true') {
+        // root only over the local socket: VMs cannot even attempt a root login.
+        '-e', `MYSQL_ROOT_PASSWORD=${password}`, '-e', 'MYSQL_ROOT_HOST=localhost',
+        config.mysqlImage, ...MYSQL_ARGS])
+    } else if (running !== 'true') {
       await must(['start', MYSQL])
     }
     // The image's entrypoint first runs a socket-only bootstrap server; wait for TCP.
+    // `mysqladmin ping` succeeds on "access denied" too, so no account is needed.
     for (let i = 0; i < 45; i++) {
-      const ping = await docker(['exec', MYSQL, 'sh', '-c', 'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" mysqladmin ping -h127.0.0.1 -uroot --silent'], { timeoutMs: 10_000 })
-      if (ping.code === 0) { console.log(`[sandbox] MySQL siap: ${config.mysqlImage}`); return true }
+      const ping = await docker(['exec', MYSQL, 'mysqladmin', 'ping', '-h127.0.0.1', '-uping', '--silent'], { timeoutMs: 10_000 })
+      if (ping.code === 0) {
+        // Servers created before MYSQL_ROOT_HOST=localhost still have a network root account.
+        await this.rootSql("DROP USER IF EXISTS 'root'@'%';")
+        console.log(`[sandbox] MySQL siap: ${config.mysqlImage}`)
+        return true
+      }
       const status = (await docker(['inspect', '-f', '{{.State.Status}}', MYSQL])).stdout.trim()
       if (i >= 2 && (status === 'restarting' || status === 'exited')) break
       await Bun.sleep(2000)
@@ -162,9 +219,47 @@ export class SandboxManager {
     throw new SandboxError(`server tidak merespons. Cek \`docker logs ${MYSQL}\`.`)
   }
 
-  private async rootSql(sql: string) {
-    const r = await docker(['exec', '-i', MYSQL, 'sh', '-c', 'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" exec mysql -h127.0.0.1 -uroot 2>&1'], { stdin: sql, timeoutMs: 30_000 })
-    if (r.code !== 0) throw new SandboxError(`MySQL: ${r.stdout.trim().slice(0, 300)}`)
+  /** Runs SQL as root over the socket; returns tab-separated rows. `force` continues past and ignores errors. */
+  private async rootSql(sql: string, { force = false } = {}) {
+    const r = await docker(['exec', '-i', MYSQL, 'sh', '-c', `MYSQL_PWD="$MYSQL_ROOT_PASSWORD" exec mysql -uroot -N -B${force ? ' -f' : ''} 2>&1`], { stdin: sql, timeoutMs: 30_000 })
+    if (r.code !== 0 && !force) throw new SandboxError(`MySQL: ${r.stdout.trim().slice(0, 300)}`)
+    return r.stdout
+  }
+
+  /**
+   * Kills participant queries running past SANDBOX_QUERY_SECONDS (the client's timeout
+   * leaves them running on the server) and makes databases over quota read-only.
+   */
+  async enforceLimits() {
+    if (this.guarding || !this.mysqlReady) return
+    this.guarding = true
+    try {
+      const slow = (await this.rootSql(`SELECT ID FROM information_schema.PROCESSLIST WHERE USER LIKE 'u\\_%' AND COMMAND NOT IN ('Sleep', 'Killed') AND TIME > ${config.querySeconds};`))
+        .split('\n').filter((id) => /^\d+$/.test(id))
+      if (slow.length) await this.rootSql(slow.map((id) => `KILL QUERY ${id};`).join('\n'), { force: true })
+
+      const sizes = new Map<string, number>()
+      const rows = await this.rootSql("SELECT SUBSTRING_INDEX(NAME, '/', 1), SUM(ALLOCATED_SIZE) FROM information_schema.INNODB_TABLESPACES WHERE NAME LIKE 'u\\_%/%' GROUP BY 1;")
+      for (const [db, bytes] of rows.split('\n').map((line) => line.split('\t'))) if (DB_NAME.test(db)) sizes.set(db, Number(bytes))
+      for (const [db, bytes] of sizes) {
+        if (bytes <= config.dbQuotaBytes || this.overQuota.has(db)) continue
+        // Database privileges only change on the next USE, so drop open sessions too.
+        const ids = (await this.rootSql(`SELECT ID FROM information_schema.PROCESSLIST WHERE USER = ${sqlString(db)};`)).split('\n').filter((id) => /^\d+$/.test(id))
+        await this.rootSql(grantSql(db, false))
+        if (ids.length) await this.rootSql(ids.map((id) => `KILL ${id};`).join('\n'), { force: true })
+        this.overQuota.add(db)
+        console.warn(`[sandbox] ${db} melebihi kuota (${Math.round(bytes / 1024 / 1024)} MB), dibuat read-only`)
+      }
+      for (const db of this.overQuota) {
+        if ((sizes.get(db) ?? 0) > config.dbQuotaBytes) continue
+        await this.rootSql(grantSql(db, true))
+        this.overQuota.delete(db)
+      }
+    } catch (err) {
+      console.warn(`[sandbox] pengawasan MySQL gagal: ${err instanceof Error ? err.message : err}`)
+    } finally {
+      this.guarding = false
+    }
   }
 
   /** Each user's VM, MySQL user and database share one stable, non-reversible identifier. */
@@ -205,7 +300,7 @@ export class SandboxManager {
     if (db) await this.rootSql(`CREATE DATABASE IF NOT EXISTS \`${db}\` CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
 CREATE USER IF NOT EXISTS ${sqlString(db)}@'%' IDENTIFIED BY ${sqlString(password)};
 ALTER USER ${sqlString(db)}@'%' IDENTIFIED BY ${sqlString(password)} WITH MAX_USER_CONNECTIONS 10 MAX_QUERIES_PER_HOUR 20000;
-GRANT ALL PRIVILEGES ON \`${db}\`.* TO ${sqlString(db)}@'%';`)
+${grantSql(db, !this.overQuota.has(db))}`)
     await docker(['rm', '-f', name])
     await must(['run', '-d', '--name', name, '--hostname', 'camp-vm', '--label', `${LABEL}=vm`, '--init',
       ...(config.runtime ? ['--runtime', config.runtime] : []),
@@ -237,7 +332,7 @@ GRANT ALL PRIVILEGES ON \`${db}\`.* TO ${sqlString(db)}@'%';`)
   private limit(userId: string) {
     const now = Date.now()
     const recent = (this.runLog.get(userId) ?? []).filter((t) => now - t < 60_000)
-    if (recent.length >= RUNS_PER_MINUTE) throw new SandboxError('Terlalu sering menjalankan kode. Tunggu sebentar.')
+    if (recent.length >= RUNS_PER_MINUTE) throw new SandboxError('Santai bos, jangan spam Run terus. Tunggu sebentar baru coba lagi.')
     recent.push(now)
     this.runLog.set(userId, recent)
   }
@@ -261,7 +356,11 @@ GRANT ALL PRIVILEGES ON \`${db}\`.* TO ${sqlString(db)}@'%';`)
       const started = Date.now()
       const r = await docker(['exec', vm.name, 'sh', '-c', script], { timeoutMs: (RUN_TIMEOUT_S + 10) * 1000 })
       vm.lastActive = Date.now()
-      return { output: r.stdout + r.stderr, exitCode: r.code, timedOut: r.code === 137 || r.timedOut, truncated: r.truncated, durationMs: Date.now() - started }
+      const overQuota = Boolean(vm.db && this.overQuota.has(vm.db))
+      const output = r.stdout + r.stderr
+      // Over quota, "denied" is expected and already explained at the top.
+      const hints = HINTS.filter(([code], i) => code.test(output) && !(overQuota && i === 0)).map(([, hint]) => `\n\n→ ${hint}`).join('')
+      return { output: (overQuota ? `${OVER_QUOTA}\n\n` : '') + output + hints, exitCode: r.code, timedOut: r.code === 137 || r.timedOut, truncated: r.truncated, durationMs: Date.now() - started }
     } finally {
       this.running.delete(userId)
     }
@@ -271,7 +370,9 @@ GRANT ALL PRIVILEGES ON \`${db}\`.* TO ${sqlString(db)}@'%';`)
   async resetDatabase(userId: string) {
     const vm = await this.vm(userId, true)
     this.limit(userId)
-    await this.rootSql(`DROP DATABASE IF EXISTS \`${vm.db}\`; CREATE DATABASE \`${vm.db}\` CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;`)
+    await this.rootSql(`DROP DATABASE IF EXISTS \`${vm.db}\`; CREATE DATABASE \`${vm.db}\` CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
+${grantSql(vm.db!, true)}`)
+    this.overQuota.delete(vm.db!)
     return null
   }
 
@@ -293,6 +394,7 @@ GRANT ALL PRIVILEGES ON \`${db}\`.* TO ${sqlString(db)}@'%';`)
   /** Removes every VM synchronously; the MySQL server keeps running for the next start. */
   shutdown() {
     if (this.reaper) clearInterval(this.reaper)
+    if (this.guard) clearInterval(this.guard)
     const names = [...this.vms.values()].map((vm) => vm.name)
     if (names.length) Bun.spawnSync(['docker', 'rm', '-f', ...names], { stdout: 'ignore', stderr: 'ignore' })
   }

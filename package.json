@@ -9,7 +9,8 @@
     "build:bin": "bun scripts/build-binary.ts",
     "start": "bun server/main.ts",
     "lint": "eslint",
-    "seed": "bun run lib/supabase/seeder.ts"
+    "seed": "bun run lib/supabase/seeder.ts",
+    "pentest:sandbox": "bun scripts/sandbox-pentest.ts"
   },
   "dependencies": {
     "@astryxdesign/core": "^0.6.3",

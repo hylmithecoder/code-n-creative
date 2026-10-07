@@ -204,6 +204,7 @@ Browser ── WS /ws (sandbox.run) ───────┐
 - **Isolasi VM sungguhan**: set `SANDBOX_RUNTIME=kata-runtime` (Kata Containers, microVM KVM) atau `runsc` (gVisor) bila sudah terpasang di Docker. Tanpa itu, isolasi memakai container yang dikunci seperti di atas.
 - **MySQL opsional**: bila server MySQL gagal start (mis. disk penuh), PHP tetap berjalan; runtime MySQL, `setup.sql`, dan terminal `mysql` menampilkan pesan bahwa MySQL belum tersedia. Server dicoba lagi tiap 5 menit.
 - **MySQL**: satu server bersama; tiap peserta punya database `u_<hash>` dan user yang hanya bisa mengakses database itu. Database tetap tersimpan walau VM dimatikan; peserta bisa mengosongkannya sendiri.
+- **Pengamanan MySQL** dari peserta yang iseng/pentest: root hanya bisa login lewat socket lokal (VM tidak bisa mencoba login root), hak peserta tanpa `EVENT`/`GRANT OPTION`/`FILE`, event scheduler dan binlog mati, hanya engine InnoDB (MEMORY/MyISAM dll. dinonaktifkan), file temp `ibtmp1` maks. 256 MB. Tiap 10 detik server mematikan query peserta yang berjalan lebih dari `SANDBOX_QUERY_SECONDS` (timeout klien tidak menghentikan query di server), dan database yang melebihi `SANDBOX_DB_QUOTA_MB` dibuat read-only sampai tabelnya di-`DROP` atau database di-reset. Saat flag server berubah, container MySQL dibuat ulang otomatis; data dan password root tetap.
 - **Eksekusi**: batas 10 detik per run, keluaran maks. 200 KB, 20 run/menit per orang. Terminal maks. 3 per orang, 60 menit per sesi. VM idle dimatikan otomatis.
 - PHP terhubung ke MySQL lewat `getenv('DB_HOST')`, `DB_NAME`, `DB_USER`, `DB_PASS`; di terminal cukup ketik `mysql`.
 
@@ -218,12 +219,14 @@ Butuh Docker di server, dan user yang menjalankan binary harus bisa mengakses Do
 | `SANDBOX_MAX_VMS` | `30` | Jumlah VM aktif maksimal |
 | `SANDBOX_IDLE_MINUTES` | `15` | VM tanpa aktivitas dimatikan setelah sekian menit |
 | `SANDBOX_VM_MEMORY`, `SANDBOX_VM_CPUS` | `256m`, `0.5` | Batas resource per VM |
+| `SANDBOX_DB_QUOTA_MB` | `50` | Ukuran maks. database per peserta; lebih dari itu jadi read-only |
+| `SANDBOX_QUERY_SECONDS` | `15` | Query peserta yang lebih lama dari ini dimatikan di server |
 
 Perkiraan resource: MySQL ±450 MB RAM, tiap VM aktif ±10–30 MB (maks. sesuai `SANDBOX_VM_MEMORY`).
 
 MCP (scope `content`) mendapat tool `sandbox_run` dan `sandbox_reset_database` agar asisten AI bisa menguji kode awal/kunci jawaban latihan PHP/MySQL sebelum diterbitkan. Field `runtime` dan `starter_code.php` / `starter_code.sql` tersedia di `exercise_create` / `exercise_update`.
 
-Uji integrasi (butuh Docker): `SANDBOX_TEST=1 SANDBOX_MYSQL_DATA=tmpfs bun test tests/sandbox.test.ts`.
+Uji integrasi (butuh Docker): `SANDBOX_TEST=1 SANDBOX_MYSQL_DATA=tmpfs bun test tests/sandbox.test.ts`. Test ini menghapus VM sandbox yang sedang jalan dan membuat ulang container `codencreatif-mysql` (volume data tidak disentuh), jadi matikan dev server dulu.
 
 ## Import peserta
 
