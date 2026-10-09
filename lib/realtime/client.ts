@@ -16,6 +16,8 @@ export type RealtimeStatus = 'idle' | 'connecting' | 'live' | 'offline'
 type Pending = { resolve: (data: unknown) => void; reject: (err: Error) => void }
 type ChangeListener = (table: LiveTable) => void
 
+const NOBODY_ONLINE: ReadonlySet<string> = new Set()
+
 const MAX_BACKOFF_MS = 10_000
 const REQUEST_TIMEOUT_MS = 20_000
 
@@ -30,6 +32,9 @@ class RealtimeClient {
   private readonly changeListeners = new Set<ChangeListener>()
   private readonly reconnectListeners = new Set<() => void>()
   private readonly statusListeners = new Set<(s: RealtimeStatus) => void>()
+  private readonly presenceListeners = new Set<() => void>()
+  /** Replaced (never mutated) on every change so React can compare snapshots. */
+  private online: ReadonlySet<string> = NOBODY_ONLINE
   private readyWaiters: { resolve: () => void; reject: (err: Error) => void }[] = []
   private hasBeenLive = false
   private started = false
@@ -72,6 +77,16 @@ class RealtimeClient {
     return () => void this.changeListeners.delete(listener)
   }
 
+  /** User ids with an open realtime connection; empty while we are offline. */
+  getOnline() {
+    return this.online
+  }
+
+  onPresence(listener: () => void) {
+    this.presenceListeners.add(listener)
+    return () => void this.presenceListeners.delete(listener)
+  }
+
   /** Fires after the socket comes back from a disconnect (data may be stale). */
   onReconnect(listener: () => void) {
     this.reconnectListeners.add(listener)
@@ -110,6 +125,8 @@ class RealtimeClient {
 
   private setStatus(status: RealtimeStatus) {
     this.status = status
+    // Presence is only known while connected; the next `presence_sync` restores it.
+    if (status !== 'live') this.setOnline(NOBODY_ONLINE)
     this.statusListeners.forEach((l) => l(status))
   }
 
@@ -179,7 +196,24 @@ class RealtimeClient {
       case 'change':
         this.changeListeners.forEach((l) => l(msg.table))
         break
+      case 'presence_sync':
+        this.setOnline(new Set(msg.userIds))
+        break
+      case 'presence': {
+        if (this.online.has(msg.userId) === msg.online) break
+        const next = new Set(this.online)
+        if (msg.online) next.add(msg.userId)
+        else next.delete(msg.userId)
+        this.setOnline(next)
+        break
+      }
     }
+  }
+
+  private setOnline(online: ReadonlySet<string>) {
+    if (online === this.online) return
+    this.online = online
+    this.presenceListeners.forEach((l) => l())
   }
 
   private failPending(err: Error) {

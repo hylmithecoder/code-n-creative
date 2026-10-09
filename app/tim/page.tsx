@@ -18,6 +18,7 @@ import { GitHubIcon } from '@/components/GitHubIcon'
 import { TeamChat } from './TeamChat'
 import { errorMessage } from '@/lib/hooks/useAsync'
 import { useLive } from '@/lib/hooks/useLive'
+import { usePresence } from '@/lib/hooks/usePresence'
 import { realtime } from '@/lib/realtime/client'
 import { uploadTeamImage } from '@/lib/api'
 import type { TeamJoinRequestItem, TeamWithMembers } from '@/lib/realtime/protocol'
@@ -198,6 +199,25 @@ const styles = stylex.create({
   },
   slotFilled: {
     backgroundColor: colors.brand,
+  },
+  presence: {
+    display: 'inline-flex',
+    alignItems: 'center',
+    gap: 5,
+  },
+  dot: {
+    width: 8,
+    height: 8,
+    borderRadius: '50%',
+    flexShrink: 0,
+    backgroundColor: colors.textMuted,
+  },
+  dotOnline: {
+    backgroundColor: colors.success,
+    boxShadow: `0 0 0 3px ${colors.successSoft}`,
+  },
+  onlineText: {
+    color: colors.success,
   },
   members: {
     listStyle: 'none',
@@ -391,12 +411,88 @@ function Slots({ count }: { count: number }) {
   )
 }
 
+/** Green dot while the user has the app open somewhere, grey otherwise. */
+function Presence({ online, label = true }: { online: boolean; label?: boolean }) {
+  return (
+    <span
+      {...stylex.props(styles.presence)}
+      title={online ? 'Sedang online' : 'Sedang offline'}
+      {...(label ? {} : { role: 'img', 'aria-label': online ? 'online' : 'offline' })}
+    >
+      <span {...stylex.props(styles.dot, online && styles.dotOnline)} aria-hidden />
+      {label && <span {...stylex.props(online && styles.onlineText)}>{online ? 'online' : 'offline'}</span>}
+    </span>
+  )
+}
+
+function EditTeamInfo({ team, onClose }: { team: TeamWithMembers; onClose: () => void }) {
+  const [name, setName] = useState(team.name)
+  const [description, setDescription] = useState(team.description)
+  const [error, setError] = useState<string | null>(null)
+  const [busy, setBusy] = useState(false)
+
+  async function handleSubmit(e: React.FormEvent) {
+    e.preventDefault()
+    setBusy(true)
+    setError(null)
+    try {
+      await realtime.request('team.setInfo', { name: name.trim(), description: description.trim() })
+      onClose()
+    } catch (err) {
+      setError(errorMessage(err))
+      setBusy(false)
+    }
+  }
+
+  return (
+    <form onSubmit={handleSubmit} {...stylex.props(styles.form)}>
+      {error && <Alert type="error">{error}</Alert>}
+      <Field
+        label="Nama tim"
+        icon="groups"
+        inputProps={{
+          type: 'text',
+          required: true,
+          minLength: 3,
+          maxLength: 60,
+          value: name,
+          onChange: (e) => setName(e.target.value),
+          disabled: busy,
+          autoFocus: true,
+        }}
+      />
+      <Field
+        label="Deskripsi"
+        optional
+        multiline
+        textareaProps={{
+          maxLength: 280,
+          value: description,
+          onChange: (e) => setDescription(e.target.value),
+          disabled: busy,
+        }}
+      />
+      <div {...stylex.props(styles.actions)}>
+        <Button type="submit" size="sm" icon="check" disabled={busy}>
+          {busy ? 'Menyimpan…' : 'Simpan'}
+        </Button>
+        <Button variant="ghost" size="sm" disabled={busy} onClick={onClose}>
+          Batal
+        </Button>
+      </div>
+    </form>
+  )
+}
+
 function MyTeam({ team, profile }: { team: TeamWithMembers; profile: Profile }) {
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
+  const [editingInfo, setEditingInfo] = useState(false)
   const [uploadingImage, setUploadingImage] = useState(false)
   const [uploadingBanner, setUploadingBanner] = useState(false)
   const [pending, setPending] = useState<{ title: string; message?: string; action: () => Promise<unknown> } | null>(null)
+  const online = usePresence()
+  const onlineCount = team.members.filter((m) => online.has(m.id)).length
   const isLeader = team.leader_id === profile.id
   const isFull = team.members.length >= TEAM_MAX_MEMBERS
 
@@ -543,9 +639,26 @@ function MyTeam({ team, profile }: { team: TeamWithMembers; profile: Profile }) 
 
         <div style={{ flex: 1, minWidth: 0 }}>
           <div {...stylex.props(styles.row)}>
-            <span {...stylex.props(styles.teamName)}>{team.name}</span>
+            <span {...stylex.props(styles.teamHeaderRow)} style={{ minWidth: 0, gap: 4 }}>
+              <span {...stylex.props(styles.teamName)}>{team.name}</span>
+              {isLeader && !editingInfo && (
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  aria-label="Ubah nama dan deskripsi tim"
+                  title="Ubah nama dan deskripsi tim"
+                  onClick={() => setEditingInfo(true)}
+                >
+                  <Icon name="edit" size={16} />
+                </Button>
+              )}
+            </span>
             <Slots count={team.members.length} />
           </div>
+          <span {...stylex.props(styles.meta)}>
+            <Presence online={onlineCount > 0} label={false} />
+            {onlineCount} dari {team.members.length} anggota online
+          </span>
           {(uploadingImage || uploadingBanner) && (
             <span style={{ fontSize: 11, color: colors.textMuted, fontFamily: fonts.mono }}>
               {uploadingBanner ? 'Mengunggah banner tim ke Supabase Storage…' : 'Mengunggah logo tim ke Supabase Storage…'}
@@ -554,7 +667,11 @@ function MyTeam({ team, profile }: { team: TeamWithMembers; profile: Profile }) 
         </div>
       </div>
 
-      {team.description && <p {...stylex.props(styles.desc)}>{team.description}</p>}
+      {editingInfo ? (
+        <EditTeamInfo team={team} onClose={() => setEditingInfo(false)} />
+      ) : (
+        team.description && <p {...stylex.props(styles.desc)}>{team.description}</p>
+      )}
 
       <ul {...stylex.props(styles.members)}>
         {team.members.map((m, i) => {
@@ -578,9 +695,9 @@ function MyTeam({ team, profile }: { team: TeamWithMembers; profile: Profile }) 
                   {m.full_name}
                   {m.id === profile.id ? ' (kamu)' : ''}
                 </span>
-                <span {...stylex.props(styles.memberMeta)}>
-                  {leader ? 'ketua' : 'anggota'}
-                  {m.nim ? ` · ${m.nim}` : ''}
+                <span {...stylex.props(styles.memberMeta, styles.presence)}>
+                  {leader ? 'ketua' : 'anggota'} ·
+                  <Presence online={online.has(m.id)} />
                 </span>
                 {githubHref && (
                   <a
@@ -651,7 +768,7 @@ function MyTeam({ team, profile }: { team: TeamWithMembers; profile: Profile }) 
                     )}
                     <div style={{ minWidth: 0 }}>
                       <div style={{ fontSize: 14, fontWeight: 600, color: colors.text, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                        {req.candidate.full_name}
+                        <Presence online={online.has(req.candidate.id)} label={false} /> {req.candidate.full_name}
                       </div>
                       <div style={{ fontFamily: fonts.mono, fontSize: 12, color: colors.textMuted }}>
                         {req.candidate.nim ? `${req.candidate.nim} · ` : ''}{req.candidate.institution}
@@ -891,6 +1008,7 @@ function TeamPage({ profile }: { profile: Profile }) {
   const teams = useLive(() => realtime.request('teams.list'), ['teams', 'team_members'], [])
   const myRequests = useLive(() => realtime.request('team.myRequests'), ['team_join_requests'], [])
   const [joinError, setJoinError] = useState<string | null>(null)
+  const online = usePresence()
   const [busyTeamId, setBusyTeamId] = useState<string | null>(null)
 
   async function join(teamId: string) {
@@ -995,6 +1113,7 @@ function TeamPage({ profile }: { profile: Profile }) {
                         <span {...stylex.props(styles.meta)}>
                           <Icon name="star" size={16} />
                           <span>{leader?.full_name ?? '—'}</span>
+                          {leader && <Presence online={online.has(leader.id)} label={false} />}
                           {leaderGithub && (
                             <a
                               href={leaderGithub}

@@ -33,25 +33,53 @@ const styles = stylex.create({
 function ChangePasswordForm({ profile }: { profile: Profile }) {
   const router = useRouter()
   const { refreshProfile } = useAuth()
+  // A voluntary change (from the profile) must prove the old password; the forced
+  // first-login change does not, since the old password is still the NIM.
+  const voluntary = !profile.must_change_password
+  const [current, setCurrent] = useState('')
   const [password, setPassword] = useState('')
   const [confirm, setConfirm] = useState('')
   const [error, setError] = useState<string | null>(null)
   const [saving, setSaving] = useState(false)
+  const [done, setDone] = useState(false)
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault()
     setError(null)
+    setDone(false)
 
     if (password.length < MIN_LENGTH) return setError(`Kata sandi minimal ${MIN_LENGTH} karakter.`)
     if (password !== confirm) return setError('Konfirmasi kata sandi tidak sama.')
     if (profile.nim && password === profile.nim) return setError('Kata sandi baru tidak boleh sama dengan NIM.')
+    if (voluntary && password === current) return setError('Kata sandi baru harus berbeda dari yang lama.')
 
     setSaving(true)
     const supabase = createClient()
+
+    if (voluntary) {
+      const { data } = await supabase.auth.getUser()
+      const email = data.user?.email
+      const check = email
+        ? await supabase.auth.signInWithPassword({ email, password: current })
+        : { error: new Error('Sesi tidak valid. Silakan masuk ulang.') }
+      if (check.error) {
+        setSaving(false)
+        return setError(email ? 'Kata sandi lama salah.' : check.error.message)
+      }
+    }
+
     const { error: authError } = await supabase.auth.updateUser({ password })
     if (authError) {
       setSaving(false)
       return setError(authError.message)
+    }
+
+    if (voluntary) {
+      setSaving(false)
+      setCurrent('')
+      setPassword('')
+      setConfirm('')
+      return setDone(true)
     }
 
     await supabase.from('profiles').update({ must_change_password: false }).eq('id', profile.id)
@@ -72,6 +100,20 @@ function ChangePasswordForm({ profile }: { profile: Profile }) {
       />
       <form onSubmit={handleSubmit} {...stylex.props(styles.card)}>
         {error && <Alert type="error">{error}</Alert>}
+        {done && <Alert type="success">Kata sandi berhasil diganti.</Alert>}
+        {voluntary && (
+          <Field
+            label="Kata sandi lama"
+            icon="key"
+            inputProps={{
+              type: 'password',
+              required: true,
+              autoComplete: 'current-password',
+              value: current,
+              onChange: (e) => setCurrent(e.target.value),
+            }}
+          />
+        )}
         <Field
           label="Kata sandi baru"
           icon="lock"
@@ -98,6 +140,11 @@ function ChangePasswordForm({ profile }: { profile: Profile }) {
         <Button type="submit" block disabled={saving} icon="check">
           {saving ? 'Menyimpan…' : 'Simpan kata sandi'}
         </Button>
+        {voluntary && (
+          <Button href={homePathFor(profile)} variant="ghost" block icon="arrow_back">
+            Kembali
+          </Button>
+        )}
       </form>
     </Page>
   )

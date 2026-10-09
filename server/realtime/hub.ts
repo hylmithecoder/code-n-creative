@@ -39,6 +39,8 @@ export interface ChangeEvent {
 
 export class RealtimeHub {
   private readonly sockets = new Set<Socket>()
+  /** Authenticated sockets per user; a user is online while this is above zero. */
+  private readonly online = new Map<string, number>()
   /** True while the Postgres change feed is live; ops then skip manual broadcasts. */
   feedActive = false
 
@@ -48,6 +50,7 @@ export class RealtimeHub {
 
   close(ws: Socket) {
     this.sockets.delete(ws)
+    if (ws.data.session) this.setOffline(ws.data.session.userId)
   }
 
   message(ws: Socket, raw: string | Buffer) {
@@ -102,14 +105,46 @@ export class RealtimeHub {
   }
 
   private async authenticate(ws: Socket, token: string) {
+    // Token refreshes re-authenticate the same socket; only count it once per user.
+    const previous = ws.data.session?.userId ?? null
     try {
-      ws.data.session = await authenticateToken(token)
+      const session = await authenticateToken(token)
+      // The socket may have closed while the token was being verified.
+      if (!this.sockets.has(ws)) return
+      ws.data.session = session
       await this.refreshTeam(ws)
-      this.send(ws, { t: 'ready', userId: ws.data.session.userId })
+      if (previous !== session.userId) {
+        if (previous) this.setOffline(previous)
+        this.setOnline(session.userId)
+      }
+      this.send(ws, { t: 'ready', userId: session.userId })
+      this.send(ws, { t: 'presence_sync', userIds: [...this.online.keys()] })
     } catch (err) {
       ws.data.session = null
       ws.data.teamId = null
+      if (previous) this.setOffline(previous)
       this.send(ws, { t: 'auth_error', message: err instanceof Error ? err.message : 'Autentikasi gagal.' })
+    }
+  }
+
+  private setOnline(userId: string) {
+    const count = (this.online.get(userId) ?? 0) + 1
+    this.online.set(userId, count)
+    if (count === 1) this.broadcastPresence(userId, true)
+  }
+
+  private setOffline(userId: string) {
+    const count = (this.online.get(userId) ?? 0) - 1
+    if (count > 0) return void this.online.set(userId, count)
+    this.online.delete(userId)
+    this.broadcastPresence(userId, false)
+  }
+
+  /** Every signed-in participant may see who is online; only user ids are shared. */
+  private broadcastPresence(userId: string, online: boolean) {
+    const message = JSON.stringify({ t: 'presence', userId, online } satisfies ServerMessage)
+    for (const ws of this.sockets) {
+      if (ws.data.session && ws.readyState === 1) ws.send(message)
     }
   }
 

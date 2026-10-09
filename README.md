@@ -109,7 +109,7 @@ Jalankan di Supabase **SQL Editor**, berurutan:
 3. `supabase/migrations/20261001000000_realtime_notify.sql`
 4. `supabase/migrations/20261001000001_team_chat_and_profile.sql`
 5. `supabase/migrations/20261002000000_quiz_bank_team_progress.sql`
-6. …dan seterusnya, semua file di `supabase/migrations/` sesuai urutan nama (terakhir: `20261004130000_runtime_lock_submissions_only.sql`)
+6. …dan seterusnya, semua file di `supabase/migrations/` sesuai urutan nama (terakhir: `20261009120000_team_rename.sql`)
 
 Lalu buat akun awal:
 

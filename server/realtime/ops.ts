@@ -387,6 +387,12 @@ export const handlers: Handlers = {
     return null
   },
 
+  'team.setInfo': async (ctx, { name, description }) => {
+    done(await ctx.supabase.rpc('set_team_info', { p_name: name, p_description: description }))
+    ctx.changed('teams')
+    return null
+  },
+
   'team.message.send': async (ctx, { teamId, message }) => {
     const text = message.trim()
     if (!text) throw new OpError('Pesan tidak boleh kosong.')

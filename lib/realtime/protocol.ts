@@ -169,6 +169,7 @@ export interface Ops {
   'team.setOpen': { args: { isOpen: boolean }; result: null }
   'team.setImage': { args: { imageUrl: string | null }; result: null }
   'team.setBanner': { args: { bannerUrl: string | null }; result: null }
+  'team.setInfo': { args: { name: string; description: string }; result: null }
   'team.message.send': { args: { teamId: string; message: string }; result: TeamMessageItem }
   'profile.update': {
     args: { fullName?: string; githubUrl?: string | null; phone?: string | null }
@@ -245,3 +246,7 @@ export type ServerMessage =
   | { t: 'res'; id: number; ok: true; data: unknown }
   | { t: 'res'; id: number; ok: false; error: string }
   | { t: 'change'; table: LiveTable }
+  /** Everyone with an open realtime socket, sent right after `ready`. */
+  | { t: 'presence_sync'; userIds: string[] }
+  /** A user's first socket opened or last socket closed. */
+  | { t: 'presence'; userId: string; online: boolean }

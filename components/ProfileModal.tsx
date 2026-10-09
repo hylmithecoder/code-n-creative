@@ -85,6 +85,18 @@ const styles = stylex.create({
     gap: 8,
     marginTop: 6,
   },
+  security: {
+    display: 'flex',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 12,
+    paddingTop: 14,
+    borderTopWidth: 1,
+    borderTopStyle: 'solid',
+    borderTopColor: colors.line,
+    fontSize: 13,
+    color: colors.textDim,
+  },
 })
 
 interface ProfileModalProps {
@@ -182,6 +194,13 @@ function ProfileForm({ profile, onClose }: { profile: Profile; onClose: () => vo
           </Button>
         </div>
       </form>
+
+      <div {...stylex.props(styles.security)}>
+        <span>Keamanan akun</span>
+        <Button href="/ganti-password" variant="secondary" size="sm" icon="key" onClick={onClose}>
+          Ganti kata sandi
+        </Button>
+      </div>
     </div>
   )
 }
