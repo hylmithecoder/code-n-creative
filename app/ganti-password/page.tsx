@@ -1,6 +1,6 @@
 'use client'
 
-import React, { useState } from 'react'
+import React, { useRef, useState } from 'react'
 import { useRouter } from 'next/navigation'
 import * as stylex from '@stylexjs/stylex'
 import { colors, radii } from '@/lib/stylex/tokens.stylex'
@@ -9,6 +9,7 @@ import { Button } from '@/components/Button'
 import { Field } from '@/components/Field'
 import { Page, PageHeader } from '@/components/Page'
 import { RequireAuth } from '@/components/RequireAuth'
+import { Turnstile, TURNSTILE_SITE_KEY, type TurnstileHandle } from '@/components/Turnstile'
 import { homePathFor, useAuth } from '@/components/AuthProvider'
 import { createClient } from '@/lib/supabase/client'
 import type { Profile } from '@/lib/supabase/scheme'
@@ -42,6 +43,8 @@ function ChangePasswordForm({ profile }: { profile: Profile }) {
   const [error, setError] = useState<string | null>(null)
   const [saving, setSaving] = useState(false)
   const [done, setDone] = useState(false)
+  const [captchaToken, setCaptchaToken] = useState<string | null>(null)
+  const turnstile = useRef<TurnstileHandle>(null)
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault()
@@ -60,8 +63,9 @@ function ChangePasswordForm({ profile }: { profile: Profile }) {
       const { data } = await supabase.auth.getUser()
       const email = data.user?.email
       const check = email
-        ? await supabase.auth.signInWithPassword({ email, password: current })
+        ? await supabase.auth.signInWithPassword({ email, password: current, options: { captchaToken: captchaToken ?? undefined } })
         : { error: new Error('Sesi tidak valid. Silakan masuk ulang.') }
+      turnstile.current?.reset()
       if (check.error) {
         setSaving(false)
         return setError(email ? 'Kata sandi lama salah.' : check.error.message)
@@ -137,7 +141,13 @@ function ChangePasswordForm({ profile }: { profile: Profile }) {
             onChange: (e) => setConfirm(e.target.value),
           }}
         />
-        <Button type="submit" block disabled={saving} icon="check">
+        {voluntary && <Turnstile ref={turnstile} onToken={setCaptchaToken} onError={setError} />}
+        <Button
+          type="submit"
+          block
+          disabled={saving || (voluntary && !!TURNSTILE_SITE_KEY && !captchaToken)}
+          icon="check"
+        >
           {saving ? 'Menyimpan…' : 'Simpan kata sandi'}
         </Button>
         {voluntary && (

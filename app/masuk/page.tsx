@@ -1,6 +1,6 @@
 'use client'
 
-import React, { Suspense, useEffect, useState } from 'react'
+import React, { Suspense, useEffect, useRef, useState } from 'react'
 import { useRouter, useSearchParams } from 'next/navigation'
 import * as stylex from '@stylexjs/stylex'
 import { colors, fonts, radii } from '@/lib/stylex/tokens.stylex'
@@ -9,6 +9,7 @@ import { Button } from '@/components/Button'
 import { Field } from '@/components/Field'
 import { Icon } from '@/components/Icon'
 import { Logo } from '@/components/Logo'
+import { Turnstile, TURNSTILE_SITE_KEY, type TurnstileHandle } from '@/components/Turnstile'
 import { homePathFor, useAuth } from '@/components/AuthProvider'
 import { createClient } from '@/lib/supabase/client'
 import { identifierToEmail } from '@/lib/auth/nim'
@@ -26,6 +27,7 @@ const SEED_ACCOUNTS =
 const AUTH_ERRORS: Record<string, string> = {
   'Invalid login credentials': 'NIM/email atau kata sandi salah.',
   'Email not confirmed': 'Akun belum aktif. Hubungi panitia.',
+  'captcha protection: request disallowed (timeout-or-duplicate)': 'Verifikasi kedaluwarsa. Coba lagi.',
 }
 
 const styles = stylex.create({
@@ -112,6 +114,8 @@ function LoginForm() {
   const [showPassword, setShowPassword] = useState(false)
   const [submitting, setSubmitting] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  const [captchaToken, setCaptchaToken] = useState<string | null>(null)
+  const turnstile = useRef<TurnstileHandle>(null)
 
   function destinationFor(p: Profile | null) {
     const next = searchParams.get('next')
@@ -135,15 +139,17 @@ function LoginForm() {
     const { data, error: signInError } = await supabase.auth.signInWithPassword({
       email: identifierToEmail(identifier),
       password,
+      options: { captchaToken: captchaToken ?? undefined },
     })
 
     if (signInError || !data.user) {
+      turnstile.current?.reset()
       setError(AUTH_ERRORS[signInError?.message ?? ''] ?? signInError?.message ?? 'Gagal masuk.')
       setSubmitting(false)
       return
     }
 
-    const { data: p } = await supabase.from('profiles').select('*').eq('id', data.user.id).maybeSingle()
+    const { data: p } = await supabase.rpc('my_profile').maybeSingle()
     router.replace(destinationFor(p as Profile | null))
   }
 
@@ -197,7 +203,12 @@ function LoginForm() {
               onChange: (e) => setPassword(e.target.value),
             }}
           />
-          <Button type="submit" block disabled={submitting} trailingIcon={submitting ? undefined : 'arrow_forward'}>
+          <Turnstile ref={turnstile} onToken={setCaptchaToken} onError={setError} />
+          <Button
+            type="submit"
+            block
+            disabled={submitting || (!!TURNSTILE_SITE_KEY && !captchaToken)}
+            trailingIcon={submitting ? undefined : 'arrow_forward'}>
             {submitting ? 'Memproses…' : 'Masuk'}
           </Button>
 

@@ -17,8 +17,9 @@ interface AuthContextValue {
 
 const AuthContext = createContext<AuthContextValue | null>(null)
 
-async function fetchProfile(userId: string) {
-  const { data } = await createClient().from('profiles').select('*').eq('id', userId).maybeSingle()
+async function fetchProfile() {
+  // Email/NIM/HP are column-protected on `profiles`; my_profile() returns the caller's full row.
+  const { data } = await createClient().rpc('my_profile').maybeSingle()
   return (data as Profile | null) ?? null
 }
 
@@ -35,7 +36,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       setUser(nextUser)
       // Supabase calls inside this callback can deadlock the auth lock; defer them.
       setTimeout(async () => {
-        setProfile(nextUser ? await fetchProfile(nextUser.id) : null)
+        setProfile(nextUser ? await fetchProfile() : null)
         setLoading(false)
       }, 0)
     })
@@ -43,7 +44,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   }, [])
 
   const refreshProfile = useCallback(async () => {
-    if (user) setProfile(await fetchProfile(user.id))
+    if (user) setProfile(await fetchProfile())
   }, [user])
 
   const signOut = useCallback(async () => {

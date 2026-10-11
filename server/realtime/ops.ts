@@ -87,10 +87,23 @@ function normalizeGithub(githubUrl: string | null) {
   return g || null
 }
 
-async function listTeams(supabase: SupabaseClient): Promise<TeamWithMembers[]> {
+// Email/NIM/HP on `profiles` are column-protected from user tokens (see the
+// protect_profiles migration). Participants see public columns only; staff
+// read the private ones through the service-role client after requireStaff.
+const MEMBER_COLS = 'id, full_name, institution, avatar_url, github_url'
+const STAFF_MEMBER_COLS = 'id, full_name, nim, institution, avatar_url, github_url'
+
+function profileReader(ctx: OpContext) {
+  return ctx.isStaff
+    ? { db: createAdminClient(), cols: STAFF_MEMBER_COLS }
+    : { db: ctx.supabase, cols: MEMBER_COLS }
+}
+
+async function listTeams(ctx: OpContext): Promise<TeamWithMembers[]> {
+  const { db, cols } = profileReader(ctx)
   const [teams, members] = await Promise.all([
-    supabase.from('teams').select('*').order('created_at'),
-    supabase.from('team_members').select('team_id, joined_at, profile:profiles(id, full_name, nim, institution, avatar_url, github_url)'),
+    ctx.supabase.from('teams').select('*').order('created_at'),
+    db.from('team_members').select(`team_id, joined_at, profile:profiles(${cols})`),
   ])
   const rows = unwrap<{ team_id: string; joined_at: string; profile: MemberProfile }[]>(members)
   return unwrap<Team[]>(teams).map((team) => ({
@@ -126,7 +139,7 @@ export const handlers: Handlers = {
   'mcp.oauth.deny': oauth.denyAuthorization,
   // ---- reads -----------------------------------------------------------
 
-  'teams.list': (ctx) => listTeams(ctx.supabase),
+  'teams.list': (ctx) => listTeams(ctx),
 
   'team.requests.list': async (ctx, { teamId }): Promise<TeamJoinRequestItem[]> => {
     if (!ctx.isStaff) {
@@ -140,9 +153,10 @@ export const handlers: Handlers = {
       }
     }
 
-    const { data, error } = await ctx.supabase
+    const { db, cols } = profileReader(ctx)
+    const { data, error } = await db
       .from('team_join_requests')
-      .select('id, team_id, user_id, status, created_at, candidate:profiles!team_join_requests_user_id_fkey(id, full_name, nim, institution, avatar_url, github_url)')
+      .select(`id, team_id, user_id, status, created_at, candidate:profiles!team_join_requests_user_id_fkey(${cols})`)
       .eq('team_id', teamId)
       .eq('status', 'pending')
       .order('created_at', { ascending: true })
@@ -190,7 +204,7 @@ export const handlers: Handlers = {
 
     const { data, error } = await ctx.supabase
       .from('team_messages')
-      .select('id, team_id, sender_id, message, created_at, sender:profiles!team_messages_sender_id_fkey(id, full_name, nim, institution, avatar_url, github_url)')
+      .select(`id, team_id, sender_id, message, created_at, sender:profiles!team_messages_sender_id_fkey(${MEMBER_COLS})`)
       .eq('team_id', teamId)
       .order('created_at', { ascending: true })
 
@@ -284,7 +298,7 @@ export const handlers: Handlers = {
       ctx.supabase.from('teams').select('id, name').eq('id', membership.team_id).single(),
       ctx.supabase
         .from('team_members')
-        .select('joined_at, profile:profiles(id, full_name, nim, institution, avatar_url, github_url)')
+        .select(`joined_at, profile:profiles(${MEMBER_COLS})`)
         .eq('team_id', membership.team_id)
         .order('joined_at'),
       ctx.supabase.rpc('team_progress'),
@@ -301,7 +315,7 @@ export const handlers: Handlers = {
   'review.list': async (ctx, { status }) => {
     requireStaff(ctx)
     return unwrap<ReviewItem[]>(
-      await ctx.supabase
+      await createAdminClient()
         .from('submissions')
         .select(
           '*, profile:profiles!submissions_user_id_fkey(full_name, nim), exercise:exercises!inner(title, exercise_type, session:camp_sessions(title))'
@@ -318,7 +332,7 @@ export const handlers: Handlers = {
     const head = { count: 'exact', head: true } as const
     const s = ctx.supabase
     const [participants, teams, pending, certificates, sessions] = await Promise.all([
-      count(s.from('profiles').select('*', head).eq('role', 'participant')),
+      count(s.from('profiles').select('id', head).eq('role', 'participant')),
       count(s.from('teams').select('*', head)),
       count(s.from('submissions').select('*', head).eq('status', 'submitted')),
       count(s.from('certificates').select('*', head)),
@@ -331,8 +345,8 @@ export const handlers: Handlers = {
     requireStaff(ctx)
     const s = ctx.supabase
     const [profiles, teams, enrollments, paths, approved] = await Promise.all([
-      s.from('profiles').select('*').eq('role', 'participant').order('full_name'),
-      listTeams(s),
+      createAdminClient().from('profiles').select('*').eq('role', 'participant').order('full_name'),
+      listTeams(ctx),
       s.from('path_enrollments').select('user_id, path_id'),
       s.from('learning_paths').select('id, title'),
       s.from('submissions').select('user_id').eq('status', 'approved'),
@@ -413,7 +427,7 @@ export const handlers: Handlers = {
         sender_id: ctx.userId,
         message: text,
       })
-      .select('id, team_id, sender_id, message, created_at, sender:profiles!team_messages_sender_id_fkey(id, full_name, nim, institution, avatar_url, github_url)')
+      .select(`id, team_id, sender_id, message, created_at, sender:profiles!team_messages_sender_id_fkey(${MEMBER_COLS})`)
       .single()
 
     if (error) throw new OpError(error.message)
@@ -458,13 +472,14 @@ export const handlers: Handlers = {
 
   'participant.update': async (ctx, args) => {
     requireAdmin(ctx)
+    const admin = createAdminClient()
     const fullName = args.fullName.trim()
     const nim = args.nim.trim()
     if (!fullName) throw new OpError('Nama tidak boleh kosong.')
     if (!NIM_PATTERN.test(nim)) throw new OpError('NIM harus 4–20 huruf/angka.')
 
     const current = unwrap<Pick<Profile, 'nim' | 'email' | 'role'> | null>(
-      await ctx.supabase.from('profiles').select('nim, email, role').eq('id', args.id).maybeSingle()
+      await admin.from('profiles').select('nim, email, role').eq('id', args.id).maybeSingle()
     )
     if (!current || current.role !== 'participant') throw new OpError('Peserta tidak ditemukan.')
 
@@ -479,7 +494,7 @@ export const handlers: Handlers = {
     const syncEmail = nim !== current.nim && current.email === nimToEmail(current.nim ?? '')
     if (nim !== current.nim) {
       const taken = unwrap<{ id: string }[]>(
-        await ctx.supabase.from('profiles').select('id').eq('nim', nim).neq('id', args.id).limit(1)
+        await admin.from('profiles').select('id').eq('nim', nim).neq('id', args.id).limit(1)
       )
       if (taken.length) throw new OpError(`NIM ${nim} sudah dipakai peserta lain.`)
       updates.nim = nim
@@ -487,14 +502,14 @@ export const handlers: Handlers = {
 
     if (syncEmail) {
       const email = nimToEmail(nim)
-      const { error } = await createAdminClient().auth.admin.updateUserById(args.id, { email, email_confirm: true })
+      const { error } = await admin.auth.admin.updateUserById(args.id, { email, email_confirm: true })
       if (error) throw new OpError(error.message)
       updates.email = email
     }
 
     const { error } = await ctx.supabase.from('profiles').update(updates).eq('id', args.id)
     if (error) {
-      if (syncEmail) await createAdminClient().auth.admin.updateUserById(args.id, { email: current.email, email_confirm: true })
+      if (syncEmail) await admin.auth.admin.updateUserById(args.id, { email: current.email, email_confirm: true })
       throw new OpError(error.message)
     }
     ctx.changed('profiles', args.id)

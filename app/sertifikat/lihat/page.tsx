@@ -124,11 +124,7 @@ function CertificateRoute() {
   const id = useSearchParams().get('id') ?? ''
   const cert = useAsync(async () => {
     if (!id) return null
-    const { data, error } = await createClient()
-      .from('certificates')
-      .select('*, profile:profiles(full_name, nim, institution), path:learning_paths(title)')
-      .eq('id', id)
-      .maybeSingle()
+    const { data, error } = await createClient().rpc('certificate_view', { p_id: id })
     if (error) throw error
     return data as CertificateView | null
   }, [id])
