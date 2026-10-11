@@ -87,16 +87,15 @@ function normalizeGithub(githubUrl: string | null) {
   return g || null
 }
 
-// Email/NIM/HP on `profiles` are column-protected from user tokens (see the
-// protect_profiles migration). Participants see public columns only; staff
-// read the private ones through the service-role client after requireStaff.
+// RLS only lets a user token read its own `profiles` row (see the
+// profiles_own_row_only migration). Other people's profiles are read here with
+// the service-role client, *after* the handler has checked the caller may see
+// them, and only public columns unless the caller is staff.
 const MEMBER_COLS = 'id, full_name, institution, avatar_url, github_url'
 const STAFF_MEMBER_COLS = 'id, full_name, nim, institution, avatar_url, github_url'
 
 function profileReader(ctx: OpContext) {
-  return ctx.isStaff
-    ? { db: createAdminClient(), cols: STAFF_MEMBER_COLS }
-    : { db: ctx.supabase, cols: MEMBER_COLS }
+  return { db: createAdminClient(), cols: ctx.isStaff ? STAFF_MEMBER_COLS : MEMBER_COLS }
 }
 
 async function listTeams(ctx: OpContext): Promise<TeamWithMembers[]> {
@@ -202,7 +201,8 @@ export const handlers: Handlers = {
       if (!member) throw new OpError('Hanya anggota tim yang dapat mengakses pesan tim.')
     }
 
-    const { data, error } = await ctx.supabase
+    // Membership checked above; senders are other users, so read via service role.
+    const { data, error } = await createAdminClient()
       .from('team_messages')
       .select(`id, team_id, sender_id, message, created_at, sender:profiles!team_messages_sender_id_fkey(${MEMBER_COLS})`)
       .eq('team_id', teamId)
@@ -296,7 +296,7 @@ export const handlers: Handlers = {
 
     const [team, members, statuses] = await Promise.all([
       ctx.supabase.from('teams').select('id, name').eq('id', membership.team_id).single(),
-      ctx.supabase
+      createAdminClient()
         .from('team_members')
         .select(`joined_at, profile:profiles(${MEMBER_COLS})`)
         .eq('team_id', membership.team_id)
@@ -332,7 +332,7 @@ export const handlers: Handlers = {
     const head = { count: 'exact', head: true } as const
     const s = ctx.supabase
     const [participants, teams, pending, certificates, sessions] = await Promise.all([
-      count(s.from('profiles').select('id', head).eq('role', 'participant')),
+      count(createAdminClient().from('profiles').select('id', head).eq('role', 'participant')),
       count(s.from('teams').select('*', head)),
       count(s.from('submissions').select('*', head).eq('status', 'submitted')),
       count(s.from('certificates').select('*', head)),
@@ -507,7 +507,7 @@ export const handlers: Handlers = {
       updates.email = email
     }
 
-    const { error } = await ctx.supabase.from('profiles').update(updates).eq('id', args.id)
+    const { error } = await admin.from('profiles').update(updates).eq('id', args.id)
     if (error) {
       if (syncEmail) await admin.auth.admin.updateUserById(args.id, { email: current.email, email_confirm: true })
       throw new OpError(error.message)
@@ -518,12 +518,12 @@ export const handlers: Handlers = {
 
   'participant.delete': async (ctx, { id }) => {
     requireAdmin(ctx)
+    const admin = createAdminClient()
     const target = unwrap<Pick<Profile, 'role'> | null>(
-      await ctx.supabase.from('profiles').select('role').eq('id', id).maybeSingle()
+      await admin.from('profiles').select('role').eq('id', id).maybeSingle()
     )
     if (!target || target.role !== 'participant') throw new OpError('Peserta tidak ditemukan.')
 
-    const admin = createAdminClient()
     // teams.leader_id cascades on delete: hand the team to the next member first so it survives.
     const led = unwrap<{ id: string } | null>(await admin.from('teams').select('id').eq('leader_id', id).maybeSingle())
     if (led) {
