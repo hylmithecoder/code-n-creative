@@ -41,6 +41,23 @@ function cacheControl(urlPath: string) {
   return 'public, max-age=3600'
 }
 
+function runtimePublicEnvScript(): string {
+  const pub = {
+    NEXT_PUBLIC_SUPABASE_URL: process.env.NEXT_PUBLIC_SUPABASE_URL ?? '',
+    NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY:
+      process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY ||
+      process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY ||
+      '',
+    NEXT_PUBLIC_SUPABASE_ANON_KEY:
+      process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY ||
+      process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY ||
+      '',
+    NEXT_PUBLIC_TURNSTILE_SITE_KEY: process.env.NEXT_PUBLIC_TURNSTILE_SITE_KEY ?? '',
+    NEXT_PUBLIC_PARTICIPANT_EMAIL_DOMAIN: process.env.NEXT_PUBLIC_PARTICIPANT_EMAIL_DOMAIN ?? '',
+  }
+  return `<script>window.__PUBLIC_ENV__=${JSON.stringify(pub).replace(/</g, '\\u003c')};</script>`
+}
+
 /** Serves the `next build` static export (`out/`), embedded or from disk. */
 export function createStaticHandler(source: { assets: AssetMap } | { dir: string }) {
   const lookup = 'assets' in source ? embeddedLookup(source.assets) : directoryLookup(source.dir)
@@ -56,6 +73,15 @@ export function createStaticHandler(source: { assets: AssetMap } | { dir: string
     }
 
     const wantsGzip = /\bgzip\b/.test(req.headers.get('accept-encoding') ?? '')
+    if (urlPath.endsWith('.html')) {
+      const html = (await file.text()).replace('<head>', `<head>${runtimePublicEnvScript()}`)
+      const bytes = new TextEncoder().encode(html)
+      if (wantsGzip && bytes.byteLength >= MIN_COMPRESS_BYTES) {
+        const gz = Bun.gzipSync(bytes) as Uint8Array<ArrayBuffer>
+        return new Response(gz, { status, headers: { ...headers, 'Content-Encoding': 'gzip' } })
+      }
+      return new Response(bytes, { status, headers })
+    }
     if (wantsGzip && COMPRESSIBLE.test(type) && file.size >= MIN_COMPRESS_BYTES) {
       let gz = gzipCache.get(urlPath)
       if (!gz) {

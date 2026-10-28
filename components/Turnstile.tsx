@@ -2,11 +2,15 @@
 
 import React, { forwardRef, useEffect, useImperativeHandle, useRef } from 'react'
 import * as stylex from '@stylexjs/stylex'
+import { getPublicEnv } from '@/lib/public-env'
 
 // Cloudflare Turnstile. Supabase Auth verifies the token itself (Dashboard →
 // Authentication → Attack Protection), so the client only passes it along as
 // `captchaToken`. Without a site key the widget is skipped (local dev).
-export const TURNSTILE_SITE_KEY = process.env.NEXT_PUBLIC_TURNSTILE_SITE_KEY ?? ''
+export function getTurnstileSiteKey() {
+  return getPublicEnv('NEXT_PUBLIC_TURNSTILE_SITE_KEY') || (process.env.NEXT_PUBLIC_TURNSTILE_SITE_KEY ?? '')
+}
+export const TURNSTILE_SITE_KEY = getTurnstileSiteKey()
 
 const SCRIPT_URL = 'https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit'
 
@@ -80,14 +84,16 @@ export const Turnstile = forwardRef<TurnstileHandle, TurnstileProps>(function Tu
     },
   }))
 
+  const siteKey = getTurnstileSiteKey()
+
   useEffect(() => {
-    if (!TURNSTILE_SITE_KEY) return
+    if (!siteKey) return
     let cancelled = false
     loadTurnstile()
       .then((api) => {
         if (cancelled || !container.current) return
         widgetId.current = api.render(container.current, {
-          sitekey: TURNSTILE_SITE_KEY,
+          sitekey: siteKey,
           theme: 'dark',
           size: 'flexible',
           language: 'id',
@@ -105,8 +111,8 @@ export const Turnstile = forwardRef<TurnstileHandle, TurnstileProps>(function Tu
       if (widgetId.current) window.turnstile?.remove(widgetId.current)
       widgetId.current = null
     }
-  }, [])
+  }, [siteKey])
 
-  if (!TURNSTILE_SITE_KEY) return null
+  if (!siteKey) return null
   return <div ref={container} {...stylex.props(styles.box)} />
 })

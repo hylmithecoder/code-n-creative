@@ -9,7 +9,7 @@ import { Button } from '@/components/Button'
 import { Field } from '@/components/Field'
 import { Icon } from '@/components/Icon'
 import { Logo } from '@/components/Logo'
-import { Turnstile, TURNSTILE_SITE_KEY, type TurnstileHandle } from '@/components/Turnstile'
+import { Turnstile, getTurnstileSiteKey, type TurnstileHandle } from '@/components/Turnstile'
 import { homePathFor, useAuth } from '@/components/AuthProvider'
 import { createClient } from '@/lib/supabase/client'
 import { identifierToEmail } from '@/lib/auth/nim'
@@ -207,7 +207,7 @@ function LoginForm() {
           <Button
             type="submit"
             block
-            disabled={submitting || (!!TURNSTILE_SITE_KEY && !captchaToken)}
+            disabled={submitting || (!!getTurnstileSiteKey() && !captchaToken)}
             trailingIcon={submitting ? undefined : 'arrow_forward'}>
             {submitting ? 'Memproses…' : 'Masuk'}
           </Button>
