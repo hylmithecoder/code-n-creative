@@ -76,7 +76,7 @@ export async function start({ dev, assets }: StartOptions) {
       }
       if (url.pathname === '/api/import' && req.method === 'POST') return handleImport(req)
       if (url.pathname === '/api/upload' && req.method === 'POST') return handleUpload(req)
-      if (url.pathname === '/healthz') return new Response('ok', { headers: SECURITY_HEADERS })
+      if (url.pathname === '/health' || url.pathname === '/healthz') return new Response('ok', { headers: SECURITY_HEADERS })
 
       if (dev && !proxy) {
         return new Response('Menyiapkan next dev…', { status: 503, headers: { 'Retry-After': '2' } })
