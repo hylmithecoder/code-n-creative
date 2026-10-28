@@ -5,6 +5,7 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
 import type {
   AdminStats,
+  AttendanceCheckInResult,
   ExerciseDetail,
   LiveTable,
   MemberProfile,
@@ -13,6 +14,8 @@ import type {
   OpResult,
   ParticipantRow,
   ReviewItem,
+  SessionAttendanceAttendee,
+  SessionAttendanceInfo,
   SessionWithExercises,
   TeamJoinRequestItem,
   TeamMessageItem,
@@ -224,6 +227,9 @@ export const handlers: Handlers = {
       ...r,
       total_exercises: Number(r.total_exercises),
       approved_count: Number(r.approved_count),
+      min_attendance: Number(r.min_attendance ?? 0),
+      total_sessions: Number(r.total_sessions ?? 0),
+      attended_count: Number(r.attended_count ?? 0),
     }))
   },
 
@@ -268,6 +274,126 @@ export const handlers: Handlers = {
 
   'submissions.mine': async (ctx) =>
     unwrap<Submission[]>(await ctx.supabase.from('submissions').select('*').eq('user_id', ctx.userId)),
+
+  'attendance.mine': async (ctx) => {
+    const rows = unwrap<{ session_id: string }[]>(
+      await ctx.supabase.from('session_attendances').select('session_id').eq('user_id', ctx.userId)
+    )
+    return rows.map((r) => r.session_id)
+  },
+
+  'attendance.checkin': async (ctx, { token }) => {
+    const res = unwrap<AttendanceCheckInResult>(
+      await ctx.supabase.rpc('check_in_session', { p_token: token })
+    )
+    ctx.changed('session_attendances', ctx.userId)
+    ctx.changed('path_enrollments', ctx.userId)
+    return res
+  },
+
+  'attendance.session.get': async (ctx, { sessionId }): Promise<SessionAttendanceInfo> => {
+    requireStaff(ctx)
+    let cfg = unwrap<{ token: string; is_open: boolean } | null>(
+      await ctx.supabase
+        .from('session_attendance_tokens')
+        .select('token, is_open')
+        .eq('session_id', sessionId)
+        .maybeSingle()
+    )
+    if (!cfg) {
+      const token = `${crypto.randomUUID().replace(/-/g, '')}`
+      const inserted = unwrap<{ token: string; is_open: boolean }>(
+        await ctx.supabase
+          .from('session_attendance_tokens')
+          .upsert({
+            session_id: sessionId,
+            token,
+            is_open: true,
+            updated_by: ctx.userId,
+            updated_at: new Date().toISOString(),
+          })
+          .select('token, is_open')
+          .single()
+      )
+      cfg = inserted
+    }
+
+    const { data, error } = await createAdminClient()
+      .from('session_attendances')
+      .select('user_id, checked_in_at, profile:profiles!session_attendances_user_id_fkey(full_name, nim, institution)')
+      .eq('session_id', sessionId)
+      .order('checked_in_at', { ascending: false })
+    if (error) throw new OpError(error.message)
+
+    type RawRow = {
+      user_id: string
+      checked_in_at: string
+      profile: SessionAttendanceAttendee['profile'] | SessionAttendanceAttendee['profile'][]
+    }
+    const attendees: SessionAttendanceAttendee[] = ((data ?? []) as unknown as RawRow[]).map((r) => ({
+      user_id: r.user_id,
+      checked_in_at: r.checked_in_at,
+      profile: Array.isArray(r.profile) ? (r.profile[0] ?? null) : r.profile,
+    }))
+
+    return {
+      session_id: sessionId,
+      token: cfg.token,
+      is_open: cfg.is_open,
+      attendees,
+    }
+  },
+
+  'attendance.session.configure': async (ctx, { sessionId, isOpen, regenerate }) => {
+    requireStaff(ctx)
+    const current = unwrap<{ token: string; is_open: boolean } | null>(
+      await ctx.supabase
+        .from('session_attendance_tokens')
+        .select('token, is_open')
+        .eq('session_id', sessionId)
+        .maybeSingle()
+    )
+    const token =
+      regenerate || !current?.token ? `${crypto.randomUUID().replace(/-/g, '')}` : current.token
+    const nextOpen = isOpen !== undefined ? isOpen : (current?.is_open ?? true)
+
+    const saved = unwrap<{ token: string; is_open: boolean }>(
+      await ctx.supabase
+        .from('session_attendance_tokens')
+        .upsert({
+          session_id: sessionId,
+          token,
+          is_open: nextOpen,
+          updated_by: ctx.userId,
+          updated_at: new Date().toISOString(),
+        })
+        .select('token, is_open')
+        .single()
+    )
+    ctx.changed('session_attendance_tokens')
+    return saved
+  },
+
+  'attendance.session.setParticipant': async (ctx, { sessionId, userId, present }) => {
+    requireStaff(ctx)
+    if (present) {
+      done(
+        await ctx.supabase
+          .from('session_attendances')
+          .upsert({ session_id: sessionId, user_id: userId }, { onConflict: 'session_id,user_id' })
+      )
+    } else {
+      done(
+        await ctx.supabase
+          .from('session_attendances')
+          .delete()
+          .eq('session_id', sessionId)
+          .eq('user_id', userId)
+      )
+    }
+    ctx.changed('session_attendances', userId)
+    return null
+  },
 
   'exercise.detail': async (ctx, { id }) => {
     const [exercise, submission] = await Promise.all([
@@ -516,6 +642,23 @@ export const handlers: Handlers = {
     return null
   },
 
+  'participant.resetPassword': async (ctx, { id }) => {
+    requireAdmin(ctx)
+    const admin = createAdminClient()
+    const target = unwrap<Pick<Profile, 'nim' | 'role'> | null>(
+      await admin.from('profiles').select('nim, role').eq('id', id).maybeSingle()
+    )
+    if (!target || target.role !== 'participant') throw new OpError('Peserta tidak ditemukan.')
+    if (!target.nim) throw new OpError('Peserta belum punya NIM.')
+
+    // Sama seperti akun baru dari import: kata sandi = NIM, wajib diganti saat login berikutnya.
+    const { error } = await admin.auth.admin.updateUserById(id, { password: target.nim })
+    if (error) throw new OpError(error.message)
+    done(await admin.from('profiles').update({ must_change_password: true }).eq('id', id))
+    ctx.changed('profiles', id)
+    return null
+  },
+
   'participant.delete': async (ctx, { id }) => {
     requireAdmin(ctx)
     const admin = createAdminClient()
@@ -594,15 +737,24 @@ export const handlers: Handlers = {
     return null
   },
 
-  'path.create': async (ctx, { title, slug, description, minExercises }) => {
-    await learning.legacyMutation(ctx, 'path', 'create', { title, slug, description, min_exercises_for_certificate: minExercises })
+  'path.create': async (ctx, { title, slug, description, minExercises, minAttendance, certificateTemplate }) => {
+    await learning.legacyMutation(ctx, 'path', 'create', {
+      title,
+      slug,
+      description,
+      min_exercises_for_certificate: minExercises,
+      min_attendance_for_certificate: minAttendance ?? 0,
+      certificate_template: certificateTemplate ?? {},
+    })
     return null
   },
 
-  'path.update': async (ctx, { id, version, minExercises, isActive }) => {
+  'path.update': async (ctx, { id, version, minExercises, minAttendance, certificateTemplate, isActive }) => {
     requireStaff(ctx)
     const values: Partial<LearningPath> = {}
     if (minExercises !== undefined) values.min_exercises_for_certificate = minExercises
+    if (minAttendance !== undefined) values.min_attendance_for_certificate = minAttendance
+    if (certificateTemplate !== undefined) values.certificate_template = certificateTemplate
     if (isActive !== undefined) values.is_active = isActive
     await learning.legacyMutation(ctx, 'path', 'update', values, id, version)
     return null

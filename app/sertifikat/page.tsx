@@ -75,7 +75,7 @@ function Certificates({ profile }: { profile: Profile }) {
   const router = useRouter()
   const progress = useLive(
     () => realtime.request('progress.mine'),
-    ['submissions', 'path_enrollments', 'certificates', 'learning_paths', 'exercises', 'camp_sessions'],
+    ['submissions', 'path_enrollments', 'certificates', 'learning_paths', 'exercises', 'camp_sessions', 'session_attendances'],
     [profile.id]
   )
   const [claiming, setClaiming] = useState<string | null>(null)
@@ -103,7 +103,7 @@ function Certificates({ profile }: { profile: Profile }) {
       <PageHeader
         kicker="sertifikat"
         title="E-sertifikat"
-        description="Setiap path punya syarat jumlah latihan lulus. Latihan dihitung setelah dinyatakan lulus oleh panitia atau lolos kuis."
+        description="Setiap path punya syarat jumlah latihan lulus dan kehadiran pertemuan. Sertifikat dapat diklaim setelah kedua syarat terpenuhi."
       />
       {error && <Alert type="error">{error}</Alert>}
 
@@ -117,8 +117,14 @@ function Certificates({ profile }: { profile: Profile }) {
       ) : (
         <div {...stylex.props(styles.list)}>
           {progress.data.map((p) => {
-            const eligible = p.approved_count >= p.min_required
+            const minAtt = p.min_attendance ?? 0
+            const attCount = p.attended_count ?? 0
+            const exOk = p.approved_count >= p.min_required
+            const attOk = attCount >= minAtt
+            const eligible = exOk && attOk
             const done = p.certificate_id !== null
+            const remEx = Math.max(0, p.min_required - p.approved_count)
+            const remAtt = Math.max(0, minAtt - attCount)
             return (
               <article key={p.path_id} {...stylex.props(styles.card, done && styles.cardDone)}>
                 <div {...stylex.props(styles.head)}>
@@ -141,6 +147,11 @@ function Certificates({ profile }: { profile: Profile }) {
                   <span {...stylex.props(styles.countValue)}>{p.approved_count}</span> / {p.min_required} latihan lulus
                 </span>
                 <Progress value={p.approved_count} max={p.min_required} />
+                <span {...stylex.props(styles.count)}>
+                  <span {...stylex.props(styles.countValue)}>{attCount}</span> /{' '}
+                  {minAtt > 0 ? `${minAtt} wajib hadir` : `${p.total_sessions ?? 0} pertemuan`}
+                </span>
+                {minAtt > 0 && <Progress value={attCount} max={minAtt} />}
                 {done ? (
                   <Button href={`/sertifikat/lihat?id=${p.certificate_id}`} variant="secondary" icon="verified">
                     Lihat sertifikat
@@ -151,7 +162,14 @@ function Certificates({ profile }: { profile: Profile }) {
                   </Button>
                 ) : (
                   <p {...stylex.props(styles.hint)}>
-                    Butuh {p.min_required - p.approved_count} latihan lulus lagi.
+                    Butuh{' '}
+                    {[
+                      remEx > 0 ? `${remEx} latihan lulus` : null,
+                      remAtt > 0 ? `${remAtt} kehadiran sesi` : null,
+                    ]
+                      .filter(Boolean)
+                      .join(' dan ')}{' '}
+                    lagi.
                   </p>
                 )}
               </article>

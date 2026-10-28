@@ -32,7 +32,36 @@ export const exerciseInput = z.object({
   if (v.exercise_type === 'quiz' && (!v.questions.length || (v.questions_per_attempt ?? 1) > v.questions.length)) ctx.addIssue({ code: 'custom', message: 'Jumlah soal per peserta harus sesuai bank soal.' })
 })
 export const sessionInput = z.object({ title: z.string().trim().min(1).max(200), path_id: z.string().uuid().nullable(), starts_at: z.string().datetime({ offset: true }), ends_at: date, location: z.string().max(2000), description: z.string().max(30000), archived: z.boolean().default(false) }).strict().refine(v => !v.ends_at || v.ends_at > v.starts_at, 'Selesai harus setelah mulai.')
-export const pathInput = z.object({ title: z.string().trim().min(1).max(200), slug: z.string().regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/).max(200), description: z.string().max(30000), min_exercises_for_certificate: z.number().int().min(1), is_active: z.boolean().default(true) }).strict()
+export const certificateSignerSchema = z.object({
+  name: z.string().trim().max(200),
+  role: z.string().trim().max(200),
+  signature_url: z.string().max(2000).nullable().optional(),
+}).strict()
+
+export const certificateTemplateSchema = z.object({
+  theme: z.enum(['classic', 'modern', 'dark', 'gold']).optional(),
+  accent_color: z.string().max(40).optional(),
+  bg_url: z.string().max(2000).nullable().optional(),
+  org_name: z.string().max(300).optional(),
+  title: z.string().max(300).optional(),
+  subtitle: z.string().max(300).optional(),
+  body_template: z.string().max(5000).optional(),
+  show_nim: z.boolean().optional(),
+  show_institution: z.boolean().optional(),
+  show_major: z.boolean().optional(),
+  show_qr: z.boolean().optional(),
+  signers: z.array(certificateSignerSchema).max(4).optional(),
+}).strict()
+
+export const pathInput = z.object({
+  title: z.string().trim().min(1).max(200),
+  slug: z.string().regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/).max(200),
+  description: z.string().max(30000),
+  min_exercises_for_certificate: z.number().int().min(1),
+  min_attendance_for_certificate: z.number().int().min(0).default(0),
+  certificate_template: certificateTemplateSchema.default({}),
+  is_active: z.boolean().default(true),
+}).strict()
 export const entitySchema = z.enum(['path', 'schedule', 'exercise'])
 export type ContentEntity = z.infer<typeof entitySchema>
 export const mutationSchema = z.object({ entity: entitySchema, action: z.enum(['create', 'update', 'delete']), id: z.string().uuid().optional(), version: z.number().int().positive().optional(), data: z.record(z.string(), z.unknown()).default({}), requestId: z.string().uuid() }).strict()

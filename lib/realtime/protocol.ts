@@ -5,6 +5,7 @@
 import type {
   CampSession,
   Certificate,
+  CertificateTemplate,
   Exercise,
   ExerciseType,
   LearningPath,
@@ -101,6 +102,28 @@ export interface NewQuizQuestion {
   correct: number
 }
 
+export interface AttendanceCheckInResult {
+  session_id: string
+  title: string
+  starts_at: string
+  location: string
+  checked_in_at: string
+  already_checked_in: boolean
+}
+
+export interface SessionAttendanceAttendee {
+  user_id: string
+  checked_in_at: string
+  profile: { full_name: string; nim: string | null; institution: string } | null
+}
+
+export interface SessionAttendanceInfo {
+  session_id: string
+  token: string | null
+  is_open: boolean
+  attendees: SessionAttendanceAttendee[]
+}
+
 /** Tables whose changes are pushed to clients. */
 export type LiveTable =
   | 'profiles'
@@ -116,6 +139,8 @@ export type LiveTable =
   | 'certificates'
   | 'team_messages'
   | 'session_readings'
+  | 'session_attendances'
+  | 'session_attendance_tokens'
   /** Virtual: a teammate's submission changed (sent only to that team). */
   | 'team_progress'
 
@@ -150,6 +175,17 @@ export interface Ops {
   'progress.mine': { args: void; result: PathProgress[] }
   'sessions.list': { args: { scope: 'mine' | 'all' }; result: SessionWithExercises[] }
   'submissions.mine': { args: void; result: Submission[] }
+  'attendance.mine': { args: void; result: string[] }
+  'attendance.checkin': { args: { token: string }; result: AttendanceCheckInResult }
+  'attendance.session.get': { args: { sessionId: string }; result: SessionAttendanceInfo }
+  'attendance.session.configure': {
+    args: { sessionId: string; isOpen?: boolean; regenerate?: boolean }
+    result: { token: string; is_open: boolean }
+  }
+  'attendance.session.setParticipant': {
+    args: { sessionId: string; userId: string; present: boolean }
+    result: null
+  }
   'exercise.detail': { args: { id: string }; result: ExerciseDetail | null }
   'review.list': { args: { status: SubmissionStatus }; result: ReviewItem[] }
   'admin.stats': { args: void; result: AdminStats }
@@ -180,13 +216,28 @@ export interface Ops {
     result: null
   }
   'participant.delete': { args: { id: string }; result: null }
+  'participant.resetPassword': { args: { id: string }; result: null }
   'path.enroll': { args: { pathId: string }; result: null }
   'path.create': {
-    args: { title: string; slug: string; description: string; minExercises: number }
+    args: {
+      title: string
+      slug: string
+      description: string
+      minExercises: number
+      minAttendance?: number
+      certificateTemplate?: CertificateTemplate
+    }
     result: null
   }
   'path.update': {
-    args: { id: string; version: number; minExercises?: number; isActive?: boolean }
+    args: {
+      id: string
+      version: number
+      minExercises?: number
+      minAttendance?: number
+      certificateTemplate?: CertificateTemplate
+      isActive?: boolean
+    }
     result: null
   }
   'session.create': {

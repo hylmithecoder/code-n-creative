@@ -156,6 +156,29 @@ export const PROJECT_STATUS_LABELS: Record<ProjectStatus, { label: string; color
 
 export const TEAM_MAX_MEMBERS = 5
 
+export type CertificateTheme = 'classic' | 'modern' | 'dark' | 'gold'
+
+export interface CertificateSigner {
+  name: string
+  role: string
+  signature_url?: string | null
+}
+
+export interface CertificateTemplate {
+  theme?: CertificateTheme
+  accent_color?: string
+  bg_url?: string | null
+  org_name?: string
+  title?: string
+  subtitle?: string
+  body_template?: string
+  show_nim?: boolean
+  show_institution?: boolean
+  show_major?: boolean
+  show_qr?: boolean
+  signers?: CertificateSigner[]
+}
+
 export interface LearningPath {
   version: number
   id: string
@@ -163,6 +186,8 @@ export interface LearningPath {
   slug: string
   description: string
   min_exercises_for_certificate: number
+  min_attendance_for_certificate: number
+  certificate_template: CertificateTemplate
   is_active: boolean
   created_at: string
 }
@@ -270,12 +295,21 @@ export interface Submission {
   submitted_at: string
 }
 
+export interface SessionAttendance {
+  session_id: string
+  user_id: string
+  checked_in_at: string
+}
+
 export interface PathProgress {
   path_id: string
   path_title: string
   min_required: number
   total_exercises: number
   approved_count: number
+  min_attendance: number
+  total_sessions: number
+  attended_count: number
   certificate_id: string | null
 }
 
@@ -285,6 +319,7 @@ export interface Certificate {
   user_id: string
   path_id: string
   approved_count: number
+  attended_count: number
   issued_at: string
 }
 

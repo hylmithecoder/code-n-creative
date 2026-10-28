@@ -6,6 +6,7 @@ import Markdown from 'react-markdown'
 import * as stylex from '@stylexjs/stylex'
 import { colors, fonts, radii } from '@/lib/stylex/tokens.stylex'
 import { Badge, SubmissionBadge } from '@/components/Badge'
+import { Button } from '@/components/Button'
 import { Icon } from '@/components/Icon'
 import { Page, PageHeader } from '@/components/Page'
 import { RequireAuth } from '@/components/RequireAuth'
@@ -216,10 +217,11 @@ function Reading({ reading, isStaff }: { reading: SessionReading; isStaff: boole
 function Schedule({ profile, isStaff }: { profile: Profile; isStaff: boolean }) {
   const state = useLive(
     async () => {
-      const [sessions, paths, submissions, team] = await Promise.all([
+      const [sessions, paths, submissions, attendedIds, team] = await Promise.all([
         realtime.request('sessions.list', { scope: isStaff ? 'all' : 'mine' }),
         realtime.request('paths.list', { activeOnly: false }),
         realtime.request('submissions.mine'),
+        realtime.request('attendance.mine').catch(() => [] as string[]),
         // Team indicator is optional; never let it break the schedule.
         realtime.request('team.progress').catch(() => null),
       ])
@@ -232,20 +234,22 @@ function Schedule({ profile, isStaff }: { profile: Profile; isStaff: boolean }) 
         sessions,
         teamSize: team?.members.length ?? 0,
         teamPassed,
+        attended: new Set(attendedIds),
         submissions: new Map(submissions.map((s) => [s.exercise_id, s])),
         pathTitles: new Map(paths.map((p) => [p.id, p.title])),
       }
     },
-    ['camp_sessions', 'session_readings', 'exercises', 'learning_paths', 'path_enrollments', 'submissions', 'team_progress', 'team_members'],
+    ['camp_sessions', 'session_readings', 'session_attendances', 'exercises', 'learning_paths', 'path_enrollments', 'submissions', 'team_progress', 'team_members'],
     [profile.id, isStaff]
   )
 
   if (state.loading) return <LoadingState />
   if (state.error || !state.data) return <Page><ErrorState message={state.error ?? 'Gagal memuat jadwal.'} /></Page>
 
-  const { sessions, submissions, pathTitles, teamSize, teamPassed } = state.data
+  const { sessions, submissions, attended, pathTitles, teamSize, teamPassed } = state.data
   const now = new Date().toISOString()
   const warmups = sessions.flatMap(s => s.exercises).filter(e => !e.counts_for_certificate)
+  const attendedCount = sessions.filter((s) => attended.has(s.id)).length
 
   return (
     <Page>
@@ -253,8 +257,19 @@ function Schedule({ profile, isStaff }: { profile: Profile; isStaff: boolean }) 
         kicker="jadwal"
         title="Jadwal & latihan"
         description="Jadwal untuk path yang kamu ikuti, ditambah sesi umum untuk semua peserta."
+        actions={
+          <Button href="/absen" variant="secondary" size="sm" icon="qr_code_2">
+            Input kode absen
+          </Button>
+        }
       />
-      {warmups.length > 0 && <p {...stylex.props(styles.desc)}>Kesiapan pemanasan: {warmups.filter(e => submissions.get(e.id)?.status === 'approved').length}/{warmups.length} latihan lulus. Pemanasan ini dicatat terpisah dari syarat sertifikat.</p>}
+      {sessions.length > 0 && (
+        <p {...stylex.props(styles.desc)}>
+          Kehadiran pertemuan: {attendedCount}/{sessions.length} sesi hadir.
+          {warmups.length > 0 &&
+            ` · Kesiapan pemanasan: ${warmups.filter(e => submissions.get(e.id)?.status === 'approved').length}/${warmups.length} latihan lulus.`}
+        </p>
+      )}
 
       {sessions.length === 0 ? (
         <EmptyState
@@ -287,6 +302,7 @@ function Schedule({ profile, isStaff }: { profile: Profile; isStaff: boolean }) 
                     <Badge tone={s.path_id ? 'brand' : 'neutral'}>
                       {s.path_id ? pathTitles.get(s.path_id) ?? 'Path' : 'Semua path'}
                     </Badge>
+                    {attended.has(s.id) && <Badge tone="success">Hadir</Badge>}
                   </div>
                   {s.description && <p {...stylex.props(styles.desc)}>{s.description}</p>}
                   {s.location && (

@@ -293,6 +293,26 @@ function Participants({ profile }: { profile: Profile }) {
   const [deleting, setDeleting] = useState<ParticipantRow | null>(null)
   const [deleteBusy, setDeleteBusy] = useState(false)
   const [deleteError, setDeleteError] = useState<string | null>(null)
+  const [resetting, setResetting] = useState<ParticipantRow | null>(null)
+  const [resetBusy, setResetBusy] = useState(false)
+  const [resetResult, setResetResult] = useState<{ type: 'success' | 'error'; message: string } | null>(null)
+
+  async function handleResetPassword() {
+    if (!resetting) return
+    setResetBusy(true)
+    setResetResult(null)
+    try {
+      await realtime.request('participant.resetPassword', { id: resetting.id })
+      setResetResult({
+        type: 'success',
+        message: `Kata sandi ${resetting.full_name} direset ke NIM (${resetting.nim}). Peserta wajib menggantinya saat login.`,
+      })
+    } catch (err) {
+      setResetResult({ type: 'error', message: errorMessage(err) })
+    }
+    setResetBusy(false)
+    setResetting(null)
+  }
 
   async function handleDelete() {
     if (!deleting) return
@@ -348,6 +368,7 @@ function Participants({ profile }: { profile: Profile }) {
         flush
       >
         {deleteError && <Alert type="error">{deleteError}</Alert>}
+        {resetResult && <Alert type={resetResult.type}>{resetResult.message}</Alert>}
         {state.loading ? (
           <LoadingState />
         ) : state.error ? (
@@ -392,6 +413,15 @@ function Participants({ profile }: { profile: Profile }) {
                         <Button variant="ghost" size="sm" icon="edit" onClick={() => setEditing(p)} aria-label={`Edit ${p.full_name}`}>
                           Edit
                         </Button>
+                        <Button
+                          variant="ghost"
+                          size="sm"
+                          icon="lock_reset"
+                          disabled={!p.nim}
+                          onClick={() => setResetting(p)}
+                          aria-label={`Reset kata sandi ${p.full_name}`}
+                          title="Reset kata sandi ke NIM"
+                        />
                         <Button
                           variant="danger"
                           size="sm"
@@ -453,6 +483,25 @@ function Participants({ profile }: { profile: Profile }) {
         busy={deleteBusy}
         onCancel={() => setDeleting(null)}
         onConfirm={handleDelete}
+      />
+      <ConfirmDialog
+        open={resetting !== null}
+        title="Reset kata sandi?"
+        message={
+          resetting && (
+            <>
+              Kata sandi <strong>{resetting.full_name}</strong> akan dikembalikan ke NIM-nya ({resetting.nim}). Peserta wajib
+              mengganti kata sandi saat login berikutnya.
+            </>
+          )
+        }
+        confirmLabel="Ya, reset"
+        cancelLabel="Batal"
+        tone="primary"
+        icon="lock_reset"
+        busy={resetBusy}
+        onCancel={() => setResetting(null)}
+        onConfirm={handleResetPassword}
       />
       {editing && <EditParticipantModal key={editing.id} participant={editing} onClose={() => setEditing(null)} />}
     </Page>

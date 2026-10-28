@@ -4,7 +4,14 @@ import { authenticateToken, type AuthSession } from '../auth'
 import { handlers, OpError, type OpContext } from './ops'
 
 /** Rows of these tables are private: only their owner and staff hear about changes. */
-const OWNED_TABLES = new Set<LiveTable>(['profiles', 'path_enrollments', 'submissions', 'certificates'])
+const OWNED_TABLES = new Set<LiveTable>([
+  'profiles',
+  'path_enrollments',
+  'submissions',
+  'certificates',
+  'session_attendances',
+  'session_attendance_tokens',
+])
 const LIVE_TABLES = new Set<LiveTable>([
   'profiles',
   'learning_paths',
@@ -19,6 +26,8 @@ const LIVE_TABLES = new Set<LiveTable>([
   'team_messages',
   'team_join_requests',
   'session_readings',
+  'session_attendances',
+  'session_attendance_tokens',
 ])
 
 export interface RealtimeSocketData {

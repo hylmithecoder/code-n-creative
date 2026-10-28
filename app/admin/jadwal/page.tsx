@@ -9,12 +9,14 @@ import { Button } from '@/components/Button'
 import { ConfirmDialog } from '@/components/ConfirmDialog'
 import { Field } from '@/components/Field'
 import { Icon } from '@/components/Icon'
+import { Modal } from '@/components/Modal'
 import { Page, PageHeader } from '@/components/Page'
 import { Panel } from '@/components/Panel'
 import { RequireAuth } from '@/components/RequireAuth'
 import { EmptyState, ErrorState, LoadingState } from '@/components/States'
 import { errorMessage } from '@/lib/hooks/useAsync'
 import { useLive } from '@/lib/hooks/useLive'
+import { buildQrSvg, downloadQrPng } from '@/lib/qr'
 import { realtime } from '@/lib/realtime/client'
 import type { SessionWithExercises } from '@/lib/realtime/protocol'
 import { formatDateTime } from '@/lib/camp'
@@ -157,6 +159,56 @@ const styles = stylex.create({
   hint: {
     fontSize: 12,
     color: colors.textMuted,
+  },
+  qrGrid: {
+    display: 'grid',
+    gridTemplateColumns: { default: '220px minmax(0, 1fr)', '@media (max-width: 560px)': '1fr' },
+    gap: 18,
+    alignItems: 'start',
+  },
+  qrBox: {
+    display: 'flex',
+    flexDirection: 'column',
+    alignItems: 'center',
+    gap: 10,
+    padding: 14,
+    backgroundColor: '#FFFFFF',
+    borderRadius: radii.md,
+    borderWidth: 1,
+    borderStyle: 'solid',
+    borderColor: colors.line,
+  },
+  qrSvg: {
+    width: '100%',
+    maxWidth: 192,
+    aspectRatio: '1 / 1',
+    display: 'block',
+  },
+  urlBox: {
+    display: 'flex',
+    flexDirection: 'column',
+    gap: 10,
+  },
+  attendeeList: {
+    listStyle: 'none',
+    maxHeight: 240,
+    overflowY: 'auto',
+    borderWidth: 1,
+    borderStyle: 'solid',
+    borderColor: colors.line,
+    borderRadius: radii.md,
+  },
+  attendeeItem: {
+    display: 'flex',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 10,
+    paddingInline: 12,
+    paddingBlock: 8,
+    borderTopWidth: 1,
+    borderTopStyle: 'solid',
+    borderTopColor: colors.line,
+    fontSize: 13,
   },
 })
 
@@ -351,8 +403,235 @@ function ExerciseForm({ sessionId, onDone, onCancel }: { sessionId: string; onDo
   )
 }
 
+function AttendanceModal({
+  session,
+  open,
+  onClose,
+}: {
+  session: SessionWithExercises
+  open: boolean
+  onClose: () => void
+}) {
+  const info = useLive(
+    async () => {
+      if (!open) return null
+      const [att, participants] = await Promise.all([
+        realtime.request('attendance.session.get', { sessionId: session.id }),
+        realtime.request('participants.list').catch(() => []),
+      ])
+      return { att, participants }
+    },
+    ['session_attendances', 'session_attendance_tokens'],
+    [session.id, open]
+  )
+
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+  const [copied, setCopied] = useState(false)
+  const [manualUserId, setManualUserId] = useState('')
+
+  if (!open) return null
+
+  const att = info.data?.att
+  const participants = info.data?.participants ?? []
+  const attendedSet = new Set(att?.attendees.map((a) => a.user_id) ?? [])
+  const notYetAttended = participants.filter((p) => !attendedSet.has(p.id))
+
+  const origin = typeof window !== 'undefined' ? window.location.origin : ''
+  const url = att?.token ? `${origin}/absen?kode=${encodeURIComponent(att.token)}` : ''
+  const qr = url ? buildQrSvg(url, 2) : null
+
+  async function configure(opts: { isOpen?: boolean; regenerate?: boolean }) {
+    setBusy(true)
+    setError(null)
+    try {
+      await realtime.request('attendance.session.configure', { sessionId: session.id, ...opts })
+    } catch (err) {
+      setError(errorMessage(err))
+    }
+    setBusy(false)
+  }
+
+  async function setParticipant(userId: string, present: boolean) {
+    if (!userId) return
+    setBusy(true)
+    setError(null)
+    try {
+      await realtime.request('attendance.session.setParticipant', { sessionId: session.id, userId, present })
+      if (present) setManualUserId('')
+    } catch (err) {
+      setError(errorMessage(err))
+    }
+    setBusy(false)
+  }
+
+  async function copyLink() {
+    if (!url) return
+    await navigator.clipboard.writeText(url)
+    setCopied(true)
+    setTimeout(() => setCopied(false), 2000)
+  }
+
+  return (
+    <Modal
+      open={open}
+      onClose={onClose}
+      maxWidth={680}
+      title={`Absensi · ${session.title}`}
+      header={
+        att && (
+          <div {...stylex.props(styles.row)} style={{ marginTop: 6 }}>
+            <Badge tone={att.is_open ? 'success' : 'warning'}>
+              {att.is_open ? 'Absensi Dibuka' : 'Absensi Ditutup'}
+            </Badge>
+            <span {...stylex.props(styles.hint)}>{att.attendees.length} peserta hadir</span>
+          </div>
+        )
+      }
+    >
+      {info.loading && !att ? (
+        <LoadingState />
+      ) : info.error ? (
+        <ErrorState message={info.error} />
+      ) : att ? (
+        <>
+          {error && <Alert type="error">{error}</Alert>}
+
+          <div {...stylex.props(styles.qrGrid)}>
+            <div {...stylex.props(styles.qrBox)}>
+              {qr && (
+                <svg
+                  viewBox={`0 0 ${qr.viewBoxSize} ${qr.viewBoxSize}`}
+                  shapeRendering="crispEdges"
+                  {...stylex.props(styles.qrSvg)}
+                >
+                  <rect width={qr.viewBoxSize} height={qr.viewBoxSize} fill="#FFFFFF" />
+                  <path d={qr.path} fill="#111111" />
+                </svg>
+              )}
+              <Button
+                size="sm"
+                variant="secondary"
+                icon="download"
+                onClick={() => downloadQrPng(url, `qr-absen-${session.id.slice(0, 8)}.png`)}
+              >
+                Unduh QR (PNG)
+              </Button>
+            </div>
+
+            <div {...stylex.props(styles.urlBox)}>
+              <Field
+                label="Tautan absensi otomatis"
+                hint="Peserta yang membuka tautan ini atau memindai QR akan langsung tercatat hadir."
+                inputProps={{
+                  type: 'text',
+                  readOnly: true,
+                  value: url,
+                  onFocus: (e) => e.currentTarget.select(),
+                }}
+              />
+              <div {...stylex.props(styles.row)}>
+                <Button size="sm" icon={copied ? 'check' : 'content_copy'} onClick={() => void copyLink()}>
+                  {copied ? 'Tautan disalin!' : 'Salin link absen'}
+                </Button>
+                <Button
+                  size="sm"
+                  variant="secondary"
+                  icon={att.is_open ? 'lock' : 'lock_open'}
+                  disabled={busy}
+                  onClick={() => void configure({ isOpen: !att.is_open })}
+                >
+                  {att.is_open ? 'Tutup absensi' : 'Buka absensi'}
+                </Button>
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  icon="refresh"
+                  disabled={busy}
+                  onClick={() => void configure({ regenerate: true })}
+                >
+                  Ganti QR / link
+                </Button>
+              </div>
+            </div>
+          </div>
+
+          <div {...stylex.props(styles.form)}>
+            <div {...stylex.props(styles.row)} style={{ justifyContent: 'space-between' }}>
+              <span {...stylex.props(styles.exerciseTitle)}>
+                Daftar hadir ({att.attendees.length})
+              </span>
+            </div>
+
+            {notYetAttended.length > 0 && (
+              <div {...stylex.props(styles.row)}>
+                <div style={{ flex: 1, minWidth: 200 }}>
+                  <Field
+                    label="Catat hadir manual"
+                    options={[
+                      { value: '', label: '— Pilih peserta —' },
+                      ...notYetAttended.map((p) => ({
+                        value: p.id,
+                        label: `${p.full_name}${p.nim ? ` (${p.nim})` : ''}`,
+                      })),
+                    ]}
+                    selectProps={{ value: manualUserId, onChange: (e) => setManualUserId(e.target.value) }}
+                  />
+                </div>
+                <Button
+                  size="sm"
+                  variant="secondary"
+                  icon="how_to_reg"
+                  disabled={busy || !manualUserId}
+                  onClick={() => void setParticipant(manualUserId, true)}
+                >
+                  Tandai hadir
+                </Button>
+              </div>
+            )}
+
+            {att.attendees.length === 0 ? (
+              <p {...stylex.props(styles.hint)}>Belum ada peserta yang melakukan absensi di sesi ini.</p>
+            ) : (
+              <ul {...stylex.props(styles.attendeeList)}>
+                {att.attendees.map((a, i) => (
+                  <li
+                    key={a.user_id}
+                    {...stylex.props(styles.attendeeItem, i === 0 && styles.exerciseFirst)}
+                  >
+                    <div>
+                      <div {...stylex.props(styles.exerciseTitle)}>
+                        {a.profile?.full_name ?? a.user_id}
+                      </div>
+                      <div {...stylex.props(styles.exerciseMeta)}>
+                        {a.profile?.nim ? `NIM ${a.profile.nim} · ` : ''}
+                        {formatDateTime(a.checked_in_at)}
+                      </div>
+                    </div>
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      aria-label="Hapus kehadiran"
+                      title="Hapus kehadiran"
+                      disabled={busy}
+                      onClick={() => void setParticipant(a.user_id, false)}
+                    >
+                      <Icon name="delete" size={16} />
+                    </Button>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </div>
+        </>
+      ) : null}
+    </Modal>
+  )
+}
+
 function SessionCard({ session, pathTitle }: { session: SessionWithExercises; pathTitle: string }) {
   const [adding, setAdding] = useState(false)
+  const [qrOpen, setQrOpen] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
   const [pending, setPending] = useState<{ title: string; message?: string; action: () => Promise<unknown> } | null>(null)
@@ -377,6 +656,9 @@ function SessionCard({ session, pathTitle }: { session: SessionWithExercises; pa
       title={session.title}
       actions={
         <div {...stylex.props(styles.row)}>
+        <Button variant="secondary" size="sm" icon="qr_code_2" onClick={() => setQrOpen(true)}>
+          Absensi & QR
+        </Button>
         <Button variant="ghost" size="sm" href={`/admin/editor?entity=schedule&id=${session.id}`}>Edit</Button>
         <Button
           variant="ghost"
@@ -386,7 +668,7 @@ function SessionCard({ session, pathTitle }: { session: SessionWithExercises; pa
           onClick={() =>
             setPending({
               title: `Hapus jadwal "${session.title}"?`,
-              message: 'Jadwal yang masih berisi latihan tidak dapat dihapus. Gunakan arsip melalui menu Edit.',
+              message: 'Jadwal yang masih berisi latihan atau kehadiran tidak dapat dihapus. Gunakan arsip melalui menu Edit.',
               action: () => realtime.request('session.delete', { id: session.id, version: session.version }),
             })
           }
@@ -488,6 +770,7 @@ function SessionCard({ session, pathTitle }: { session: SessionWithExercises; pa
         if (action) await execute(action)
       }}
     />
+    <AttendanceModal session={session} open={qrOpen} onClose={() => setQrOpen(false)} />
     </>
   )
 }
