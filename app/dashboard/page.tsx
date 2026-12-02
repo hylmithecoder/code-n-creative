@@ -16,7 +16,7 @@ import { EmptyState, ErrorState, LoadingState } from '@/components/States'
 import { errorMessage } from '@/lib/hooks/useAsync'
 import { useLive } from '@/lib/hooks/useLive'
 import { realtime } from '@/lib/realtime/client'
-import { formatDateTime, isPastDue } from '@/lib/camp'
+import { formatDateTime, isPastDue, sessionSlug } from '@/lib/camp'
 import { ProfileModal } from '@/components/ProfileModal'
 import { GitHubIcon } from '@/components/GitHubIcon'
 import type { Profile } from '@/lib/supabase/scheme'
@@ -394,7 +394,11 @@ function Dashboard({ profile }: { profile: Profile }) {
               </div>
             ) : (
               upcoming.map((s, i) => (
-                <Link key={s.id} href="/jadwal" {...stylex.props(styles.sessionLink, i === 0 && styles.firstItem)}>
+                <Link
+                  key={s.id}
+                  href={`/jadwal/${sessionSlug(s, sessions)}`}
+                  {...stylex.props(styles.sessionLink, i === 0 && styles.firstItem)}
+                >
                   <span {...stylex.props(styles.itemTitle)}>{s.title}</span>
                   <span {...stylex.props(styles.itemMeta)}>
                     {formatDateTime(s.starts_at)}

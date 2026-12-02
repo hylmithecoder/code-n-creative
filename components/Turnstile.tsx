@@ -94,7 +94,7 @@ export const Turnstile = forwardRef<TurnstileHandle, TurnstileProps>(function Tu
         if (cancelled || !container.current) return
         widgetId.current = api.render(container.current, {
           sitekey: siteKey,
-          theme: 'dark',
+          theme: 'auto',
           size: 'flexible',
           language: 'id',
           callback: (token) => callbacks.current.onToken(token),

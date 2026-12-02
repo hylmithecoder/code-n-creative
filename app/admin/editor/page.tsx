@@ -14,7 +14,7 @@ import { SandboxRunner } from '@/components/SandboxRunner'
 import { realtime } from '@/lib/realtime/client'
 import { emptyCode, exerciseInput, fileLabel, pathInput, RUNTIME_FILES, RUNTIME_LABELS, sessionInput, type CodeLanguage, type CodeRuntime, type ContentEntity, type ContentRow, type CodeFiles } from '@/lib/learning'
 import styles from '@/components/learning.module.css'
-import Markdown from 'react-markdown'
+import { MarkdownContent } from '@/components/MarkdownContent'
 const Editor=dynamic(()=>import('@/components/CodeEditor'),{ssr:false})
 type Question={prompt:string;options:string[];correct:number}
 function ReadingEditor({sessionId}:{sessionId:string}){
@@ -28,7 +28,7 @@ function ReadingEditor({sessionId}:{sessionId:string}){
     {status&&<Alert type={status.type}>{status.text}</Alert>}
     <Field label="Dibuka berapa hari sebelum sesi" inputProps={{type:'number',min:0,max:30,value:openDays,onChange:e=>setOpenDays(Math.max(0,Math.min(30,Number(e.target.value)||0)))}}/>
     <Field label="Isi bacaan (Markdown)" multiline textareaProps={{rows:8,value:content,onChange:e=>setContent(e.target.value)}}/>
-    <details className={styles.markdown}><summary>Preview bacaan</summary><Markdown skipHtml>{content}</Markdown></details>
+    <details className={styles.markdown}><summary>Preview bacaan</summary><MarkdownContent>{content}</MarkdownContent></details>
     <div className={styles.row}><Button disabled={busy} onClick={()=>void save()}>{busy?'Menyimpan…':'Simpan bacaan'}</Button></div>
   </section>
 }
@@ -86,7 +86,7 @@ function ContentEditor(){
         <div className={styles.grid}>{date('opens_at','Bisa diakses mulai (kosong = langsung)')}{date('due_at','Tenggat')}</div>
         <label className={styles.check}><input type="checkbox" checked={Boolean(data.counts_for_certificate)} onChange={e=>patch('counts_for_certificate',e.target.checked)}/>Hitung kelulusan untuk sertifikat</label>
         {text('material','Materi belajar (Markdown)',true)}
-        <details className={styles.markdown}><summary>Preview materi</summary><Markdown skipHtml>{String(data.material)}</Markdown></details>
+        <details className={styles.markdown}><summary>Preview materi</summary><MarkdownContent>{String(data.material)}</MarkdownContent></details>
         <Field label="Target latihan (satu per baris)" multiline textareaProps={{rows:4,value:(data.checklist as string[]).join('\n'),onChange:e=>patch('checklist',e.target.value.split('\n'))}}/>
         {data.exercise_type==='coding'&&<>
           <Field label="Bahasa / runtime" options={(Object.keys(RUNTIME_LABELS) as CodeRuntime[]).map(r=>({value:r,label:RUNTIME_LABELS[r]}))} selectProps={{value:runtime,onChange:e=>{const next=e.target.value as CodeRuntime;patch('runtime',next);setLanguage(RUNTIME_FILES[next][0])}}}/>

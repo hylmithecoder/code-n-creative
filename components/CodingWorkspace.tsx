@@ -1,7 +1,7 @@
 'use client'
 import { useEffect, useRef, useState } from 'react'
 import dynamic from 'next/dynamic'
-import Markdown from 'react-markdown'
+import { MarkdownContent } from './MarkdownContent'
 import { realtime } from '@/lib/realtime/client'
 import { codeSchema, fileLabel, RUNTIME_FILES, type CodeFiles, type CodeLanguage } from '@/lib/learning'
 import type { ExerciseDetail } from '@/lib/realtime/protocol'
@@ -86,7 +86,7 @@ export function CodingWorkspace({data,userId}:{data:ExerciseDetail;userId:string
     {error&&<Alert type="error">{error}</Alert>}
     <div className={styles.row}><span role="status" className={styles.muted}>{status}</span>{error&&<Button variant="secondary" onClick={()=>void persist()}>Coba simpan</Button>}{blocked&&<Button variant="secondary" onClick={()=>{localStorage.removeItem(key);window.location.reload()}}>Muat draft server</Button>}</div>
     <div className={styles.mobileTabs}>{['materi','editor','preview'].map(t=><Button key={t} variant={tab===t?'primary':'ghost'} onClick={()=>setTab(t)}>{t}</Button>)}</div>
-    <section className={`${styles.markdown} ${tab!=='materi'?styles.mobileHidden:''}`}><Markdown skipHtml>{ex.material}</Markdown>{ex.checklist.length>0&&<><h3>Target latihan</h3><ul>{ex.checklist.map((s,i)=><li key={i}>{s}</li>)}</ul></>}</section>
+    <section className={`${styles.markdown} ${tab!=='materi'?styles.mobileHidden:''}`}><MarkdownContent>{ex.material}</MarkdownContent>{ex.checklist.length>0&&<><h3>Target latihan</h3><ul>{ex.checklist.map((s,i)=><li key={i}>{s}</li>)}</ul></>}</section>
     <div className={styles.grid}>
       <section className={`${styles.stack} ${tab!=='editor'?styles.mobileHidden:''}`}>
         <div className={styles.row}>{files.map(l=><Button key={l} variant={l===language?'primary':'ghost'} onClick={()=>setLanguage(l)}>{fileLabel(l,runtime)}</Button>)}</div>

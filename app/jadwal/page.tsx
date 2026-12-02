@@ -2,21 +2,20 @@
 
 import React from 'react'
 import Link from 'next/link'
-import Markdown from 'react-markdown'
 import * as stylex from '@stylexjs/stylex'
 import { colors, fonts, radii } from '@/lib/stylex/tokens.stylex'
 import { Badge, SubmissionBadge } from '@/components/Badge'
 import { Button } from '@/components/Button'
 import { Icon } from '@/components/Icon'
+import { MarkdownContent } from '@/components/MarkdownContent'
 import { Page, PageHeader } from '@/components/Page'
 import { RequireAuth } from '@/components/RequireAuth'
 import { EmptyState, ErrorState, LoadingState } from '@/components/States'
 import { useLive } from '@/lib/hooks/useLive'
 import { realtime } from '@/lib/realtime/client'
-import { formatDateTime, isPastDue } from '@/lib/camp'
+import { formatDateTime, isPastDue, sessionSlug } from '@/lib/camp'
 import type { Profile } from '@/lib/supabase/scheme'
 import type { SessionReading } from '@/lib/realtime/protocol'
-import learning from '@/components/learning.module.css'
 
 const styles = stylex.create({
   list: {
@@ -78,13 +77,24 @@ const styles = stylex.create({
   titleRow: {
     display: 'flex',
     alignItems: 'center',
+    justifyContent: 'space-between',
     gap: 10,
     flexWrap: 'wrap',
+  },
+  titleGroup: {
+    display: 'flex',
+    alignItems: 'center',
+    gap: 10,
+    flexWrap: 'wrap',
+    minWidth: 0,
   },
   title: {
     fontSize: 17,
     fontWeight: 600,
-    color: colors.text,
+    color: {
+      default: colors.text,
+      ':hover': colors.sky,
+    },
   },
   desc: {
     fontSize: 14,
@@ -98,6 +108,11 @@ const styles = stylex.create({
     gap: 6,
     fontSize: 13,
     color: colors.textMuted,
+  },
+  locationLink: {
+    color: colors.sky,
+    textDecoration: 'underline',
+    overflowWrap: 'anywhere',
   },
   exercises: {
     listStyle: 'none',
@@ -207,9 +222,9 @@ function Reading({ reading, isStaff }: { reading: SessionReading; isStaff: boole
         Bacaan pra-pertemuan
         {isStaff && notYetOpen && ` · peserta bisa baca mulai ${opensAt}`}
       </summary>
-      <div className={`${learning.markdown} ${body.className ?? ''}`} style={body.style}>
-        <Markdown skipHtml>{reading.content}</Markdown>
-      </div>
+      <MarkdownContent className={body.className} style={body.style}>
+        {reading.content}
+      </MarkdownContent>
     </details>
   )
 }
@@ -282,6 +297,8 @@ function Schedule({ profile, isStaff }: { profile: Profile; isStaff: boolean }) 
           {sessions.map((s) => {
             const date = new Date(s.starts_at)
             const isPast = (s.ends_at ?? s.starts_at) < now
+            const detailHref = `/jadwal/${sessionSlug(s, sessions)}`
+            const isUrl = /^https?:\/\//i.test(s.location.trim())
             return (
               <li key={s.id} {...stylex.props(styles.session, isPast && styles.past)}>
                 <div {...stylex.props(styles.when)}>
@@ -298,17 +315,35 @@ function Schedule({ profile, isStaff }: { profile: Profile; isStaff: boolean }) 
 
                 <div {...stylex.props(styles.body)}>
                   <div {...stylex.props(styles.titleRow)}>
-                    <h2 {...stylex.props(styles.title)}>{s.title}</h2>
-                    <Badge tone={s.path_id ? 'brand' : 'neutral'}>
-                      {s.path_id ? pathTitles.get(s.path_id) ?? 'Path' : 'Semua path'}
-                    </Badge>
-                    {attended.has(s.id) && <Badge tone="success">Hadir</Badge>}
+                    <div {...stylex.props(styles.titleGroup)}>
+                      <h2 {...stylex.props(styles.title)}>
+                        <Link href={detailHref}>{s.title}</Link>
+                      </h2>
+                      <Badge tone={s.path_id ? 'brand' : 'neutral'}>
+                        {s.path_id ? pathTitles.get(s.path_id) ?? 'Path' : 'Semua path'}
+                      </Badge>
+                      {attended.has(s.id) && <Badge tone="success">Hadir</Badge>}
+                    </div>
+                    <Button href={detailHref} variant="ghost" size="sm" trailingIcon="arrow_forward">
+                      Detail
+                    </Button>
                   </div>
                   {s.description && <p {...stylex.props(styles.desc)}>{s.description}</p>}
                   {s.location && (
                     <span {...stylex.props(styles.location)}>
                       <Icon name="location_on" size={16} />
-                      {s.location}
+                      {isUrl ? (
+                        <a
+                          href={s.location.trim()}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          {...stylex.props(styles.locationLink)}
+                        >
+                          {s.location}
+                        </a>
+                      ) : (
+                        s.location
+                      )}
                     </span>
                   )}
                   {s.reading && <Reading reading={s.reading} isStaff={isStaff} />}

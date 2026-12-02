@@ -1,4 +1,4 @@
-import type { CertificateTemplate, Exercise } from '@/lib/supabase/scheme'
+import type { CampSession, CertificateTemplate, Exercise } from '@/lib/supabase/scheme'
 
 export const DEFAULT_BODY_TEMPLATE =
   'atas keberhasilannya menyelesaikan learning path {{path}} pada TRPL Coding Camp dengan {{latihan_lulus}} latihan dinyatakan lulus dan {{jumlah_hadir}} kehadiran pertemuan.'
@@ -66,4 +66,41 @@ export function formatDate(iso: string) {
 
 export function isPastDue(exercise: Pick<Exercise, 'due_at'>) {
   return exercise.due_at !== null && new Date(exercise.due_at).getTime() < Date.now()
+}
+
+export function slugifyTitle(title: string): string {
+  return (
+    title
+      .toLowerCase()
+      .normalize('NFKD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .replace(/[^a-z0-9]+/g, '-')
+      .replace(/^-+|-+$/g, '') || 'jadwal'
+  )
+}
+
+export function sessionSlug(
+  session: Pick<CampSession, 'id' | 'title'>,
+  allSessions: Pick<CampSession, 'id' | 'title'>[] = []
+): string {
+  const base = slugifyTitle(session.title)
+  const hasDuplicate = allSessions.some(
+    (other) => other.id !== session.id && slugifyTitle(other.title) === base
+  )
+  return hasDuplicate ? `${base}-${session.id.slice(0, 6)}` : base
+}
+
+export function findSessionBySlug<T extends Pick<CampSession, 'id' | 'title'>>(
+  sessions: T[],
+  rawSlug: string
+): T | undefined {
+  const normalized = rawSlug.trim().toLowerCase()
+  if (!normalized) return undefined
+  const slugCandidate = slugifyTitle(normalized)
+  return (
+    sessions.find((s) => s.id.toLowerCase() === normalized) ??
+    sessions.find((s) => sessionSlug(s, sessions) === normalized) ??
+    sessions.find((s) => slugifyTitle(s.title) === normalized) ??
+    sessions.find((s) => slugifyTitle(s.title) === slugCandidate)
+  )
 }

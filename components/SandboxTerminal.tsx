@@ -34,8 +34,14 @@ export default function SandboxTerminal({ mode, onStatus }: { mode: TerminalMode
 
 type Status = (status: 'connecting' | 'open' | 'closed') => void
 
+const TERMINAL_DARK = { background: '#0e0d18', foreground: '#edebf7', cursor: '#7cc7ee', selectionBackground: '#383359' }
+const TERMINAL_LIGHT = { background: '#f2f0fa', foreground: '#17152b', cursor: '#0e74a8', selectionBackground: '#d3cce8' }
+
 function openTerminal(el: HTMLDivElement, font: string, mode: TerminalMode, status: { current?: Status }, setError: (message: string) => void) {
-  const term = new Terminal({ cursorBlink: true, fontSize: 13, lineHeight: 1.15, letterSpacing: 0, fontFamily: font, theme: { background: '#0e0d18', foreground: '#edebf7', cursor: '#7cc7ee', selectionBackground: '#383359' } })
+  const mq = window.matchMedia('(prefers-color-scheme: light)')
+  const term = new Terminal({ cursorBlink: true, fontSize: 13, lineHeight: 1.15, letterSpacing: 0, fontFamily: font, theme: mq.matches ? TERMINAL_LIGHT : TERMINAL_DARK })
+  const onThemeChange = (e: MediaQueryListEvent) => { term.options.theme = e.matches ? TERMINAL_LIGHT : TERMINAL_DARK }
+  mq.addEventListener('change', onThemeChange)
   const fit = new FitAddon()
   term.loadAddon(fit)
   term.open(el)
@@ -61,5 +67,5 @@ function openTerminal(el: HTMLDivElement, font: string, mode: TerminalMode, stat
   const resize = term.onResize(({ cols, rows }) => send({ t: 'resize', cols, rows }))
   const observer = new ResizeObserver(() => { try { fit.fit() } catch { /* Hidden (mobile tab). */ } })
   observer.observe(el)
-  return () => { observer.disconnect(); input.dispose(); resize.dispose(); ws.close(); term.dispose() }
+  return () => { mq.removeEventListener('change', onThemeChange); observer.disconnect(); input.dispose(); resize.dispose(); ws.close(); term.dispose() }
 }

@@ -21,23 +21,55 @@
   }
 }
 
+:root {
+  --camp-bg: #0e0d18;
+  --camp-surface: #15132a;
+  --camp-surface-raised: #1c1936;
+  --camp-line: #26223f;
+  --camp-line-strong: #383359;
+  --camp-text: #edebf7;
+  --camp-text-dim: #a7a2c2;
+  --camp-text-muted: #716c90;
+  --camp-brand: #7563c2;
+  --camp-brand-soft: rgba(117, 99, 194, 0.14);
+  --camp-sky: #7cc7ee;
+  --camp-code-bg: #0e0d18;
+}
+
+@media (prefers-color-scheme: light) {
+  :root {
+    --camp-bg: #f7f6fb;
+    --camp-surface: #ffffff;
+    --camp-surface-raised: #efedf8;
+    --camp-line: #e2dff0;
+    --camp-line-strong: #c7c1de;
+    --camp-text: #17152b;
+    --camp-text-dim: #4c476b;
+    --camp-text-muted: #666185;
+    --camp-brand: #624fb3;
+    --camp-brand-soft: rgba(98, 79, 179, 0.12);
+    --camp-sky: #0e74a8;
+    --camp-code-bg: #f2f0fa;
+  }
+}
+
 html {
-  color-scheme: dark;
+  color-scheme: light dark;
   scroll-behavior: smooth;
   scroll-padding-top: 80px;
 }
 
 html, body {
   min-height: 100%;
-  background-color: #0e0d18;
-  color: #edebf7;
+  background-color: var(--camp-bg);
+  color: var(--camp-text);
   font-family: var(--font-geist-sans), system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
 }
 
 ::selection {
-  background-color: rgba(117, 99, 194, 0.45);
+  background-color: rgba(117, 99, 194, 0.35);
 }
 
 @media (prefers-reduced-motion: reduce) {

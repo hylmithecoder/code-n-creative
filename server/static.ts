@@ -21,6 +21,20 @@ const LEGACY_REDIRECTS: [RegExp, (id: string) => string][] = [
   [new RegExp(`^/sertifikat/(${UUID})/?$`, 'i'), (id) => `/sertifikat/lihat?id=${id}`],
 ]
 
+/** Dynamic client-resolved routes exported as a single HTML/RSC shell (`app/jadwal/[slug]`). */
+function dynamicShellFallback(pathname: string): string | null {
+  const txt = /^\/jadwal\/([^/]+)\.txt$/.exec(pathname)
+  if (txt && !txt[1].startsWith('__next.')) return '/jadwal/detail.txt'
+
+  const seg = /^\/jadwal\/([^/]+)\/(__next\.[^/]+\.txt)$/.exec(pathname)
+  if (seg) return `/jadwal/detail/${seg[2]}`
+
+  const page = /^\/jadwal\/([^/]+)\/?$/.exec(pathname)
+  if (page && !page[1].startsWith('__next.') && !page[1].includes('.')) return '/jadwal/detail.html'
+
+  return null
+}
+
 function embeddedLookup(assets: AssetMap): Lookup {
   return async (urlPath) => (Object.hasOwn(assets, urlPath) ? Bun.file(assets[urlPath]) : null)
 }
@@ -119,6 +133,12 @@ export function createStaticHandler(source: { assets: AssetMap } | { dir: string
     for (const candidate of candidates) {
       const file = await lookup(candidate)
       if (file) return respond(req, candidate, file)
+    }
+
+    const fallback = dynamicShellFallback(pathname)
+    if (fallback) {
+      const file = await lookup(fallback)
+      if (file) return respond(req, fallback, file)
     }
 
     const notFound = await lookup('/404.html')
